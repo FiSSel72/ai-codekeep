@@ -9,6 +9,11 @@
   edits, and vice versa.
 - **`last_touched_by`** — `"ai"` or `"human"`, whichever authored the most
   recent change.
+- **`days_since_ai_touch`** *(report-only, derived)* — for files currently
+  owned by AI (`last_touched_by == "ai"`), days since the most recent
+  AI-authored commit touched them. `null` once a human has touched the file
+  since — a feedback-loop-latency number, not just the binary
+  "unreviewed debt" flag below.
 - **`confidence`** — `"notes"` (seeded from git-ai/whogitit line-level data),
   `"self-attested"` (from this session's own commit trailers), or
   `"unknown"` (no attribution data available for a historical commit — never
@@ -58,7 +63,9 @@ alone.
   `HOTSPOT_THRESHOLD` in `bin/ledger.mjs`).
 - **Unreviewed AI debt** — files where `last_touched_by == "ai"` and every
   entry in `history` was authored by AI (no human has touched the file since
-  it was introduced).
+  it was introduced). Reported alongside the oldest `days_since_ai_touch`
+  among them, so "2 files" becomes "2 files, oldest 30d untouched" — the
+  actual DevEx feedback-loop-latency signal, not just a count.
 - **Incident rate by attribution** — of all AI-authored commits across the
   project, what share were marked `Incident-Linked: true`, versus the same
   for human-authored commits. Omitted from the report entirely until at

@@ -91,8 +91,10 @@ function notesFileShare(notes, filePath) {
 }
 
 function getCommitInfo(sha, root) {
-  const raw = git(["show", "--numstat", "--format=%H%n%B%x00", sha], root);
-  const [head, rest] = [raw.slice(0, 40), raw.slice(40)];
+  const raw = git(["show", "--numstat", "--format=%H %at%n%B%x00", sha], root);
+  const firstNewline = raw.indexOf("\n");
+  const [head, atStr] = raw.slice(0, firstNewline).split(" ");
+  const rest = raw.slice(firstNewline + 1);
   const sepIndex = rest.indexOf("\x00");
   const message = rest.slice(0, sepIndex).trim();
   const numstatBlock = rest.slice(sepIndex + 1).trim();
@@ -106,7 +108,7 @@ function getCommitInfo(sha, root) {
       files.push({ path: m[3], added, deleted, total: added + deleted });
     }
   }
-  return { sha: head, message, files };
+  return { sha: head, timestamp: parseInt(atStr, 10), message, files };
 }
 
 function commitList(root, range, commit, statePath) {
@@ -130,6 +132,7 @@ function emptyEntry() {
   return {
     ai_share: 0,
     last_touched_by: null,
+    last_ai_commit_at: null,
     confidence: "unknown",
     total_lines_seen: 0,
     fix_count: 0,
@@ -186,8 +189,14 @@ function cmdUpdate(root, args) {
               (priorLines + f.total);
         entry.last_touched_by = commitFileShare >= 0.5 ? "ai" : "human";
         entry.confidence = confidence;
+        if (entry.last_touched_by === "ai") entry.last_ai_commit_at = info.timestamp;
       } else {
-        entry.last_touched_by = entry.last_touched_by || "human";
+        // No AI-Authored trailer and no notes data for this commit: no
+        // attribution evidence for it specifically, so it's treated as a
+        // plain human commit — never left inheriting whatever the file's
+        // previous owner was, which would silently misattribute an
+        // untracked human commit to AI.
+        entry.last_touched_by = "human";
       }
       entry.total_lines_seen += f.total;
 
@@ -231,6 +240,22 @@ function cmdReport(root, args) {
   const hotspots = files.filter((f) => f.risk_score >= HOTSPOT_THRESHOLD);
   const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.fix_count === 0 && f.history.every((h) => h.author === "ai"));
 
+  // Feedback-loop latency: how long AI-authored code has sat since the
+  // most recent AI commit touched it, in whole days. Only meaningful for
+  // files currently owned by AI (last_touched_by === "ai") — once a human
+  // has touched a file since, its provenance moved on and this resets.
+  const nowSeconds = Date.now() / 1000;
+  for (const f of files) {
+    f.days_since_ai_touch =
+      f.last_touched_by === "ai" && f.last_ai_commit_at
+        ? Math.floor((nowSeconds - f.last_ai_commit_at) / 86400)
+        : null;
+  }
+  const staleness = unreviewed
+    .map((f) => f.days_since_ai_touch)
+    .filter((d) => d != null);
+  const oldestUnreviewedDays = staleness.length ? Math.max(...staleness) : null;
+
   // Attribution-segmented incident rate: a git-only approximation of DORA's
   // Change Failure Rate, split by who authored the commit. Only meaningful
   // once at least one commit has actually been marked Incident-Linked —
@@ -259,6 +284,7 @@ function cmdReport(root, args) {
           project_ai_share: projectAiShare,
           hotspot_count: hotspots.length,
           unreviewed_ai_debt: unreviewed.length,
+          unreviewed_ai_debt_oldest_days: oldestUnreviewedDays,
           incident_rate_by_attribution: incidentRate,
           files: files.slice(0, topN),
         },
@@ -271,7 +297,10 @@ function cmdReport(root, args) {
 
   console.log(`Project AI share: ${(projectAiShare * 100).toFixed(1)}%`);
   console.log(`Hotspots (risk >= ${HOTSPOT_THRESHOLD}): ${hotspots.length}`);
-  console.log(`Unreviewed AI debt (never touched by a human): ${unreviewed.length}`);
+  console.log(
+    `Unreviewed AI debt (never touched by a human): ${unreviewed.length}` +
+      (oldestUnreviewedDays != null ? `, oldest ${oldestUnreviewedDays}d untouched` : "")
+  );
   if (incidentRate) {
     console.log(
       `Incident rate — AI-authored: ${(incidentRate.ai * 100).toFixed(1)}%, human-authored: ${(incidentRate.human * 100).toFixed(1)}% (of each group's commits)`
@@ -280,8 +309,9 @@ function cmdReport(root, args) {
   console.log("");
   console.log("Top files by risk score:");
   for (const f of files.slice(0, topN)) {
+    const staleNote = f.days_since_ai_touch != null ? `, untouched ${f.days_since_ai_touch}d` : "";
     console.log(
-      `  ${f.risk_score.toFixed(2)}  ${f.file}  (ai ${(f.ai_share * 100).toFixed(0)}%, fixes ${f.fix_count}, last touched by ${f.last_touched_by})`
+      `  ${f.risk_score.toFixed(2)}  ${f.file}  (ai ${(f.ai_share * 100).toFixed(0)}%, fixes ${f.fix_count}, last touched by ${f.last_touched_by}${staleNote})`
     );
   }
 }

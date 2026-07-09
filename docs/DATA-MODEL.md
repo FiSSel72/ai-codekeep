@@ -26,13 +26,18 @@ history on the very first run, when no state exists yet.
 
 ## `.ai-provenance/ledger.json`
 
-One entry per file path, keyed by path relative to repo root:
+One entry per file path, keyed by path relative to repo root.
+`last_ai_commit_at` is a Unix timestamp (seconds) taken from the commit's
+author date (`git show --format=%at`); `ai-codekeep report` derives
+`days_since_ai_touch` from it at read time rather than storing a
+constantly-stale precomputed value:
 
 ```json
 {
   "src/auth/session.ts": {
     "ai_share": 0.71,
     "last_touched_by": "human",
+    "last_ai_commit_at": 1751500000,
     "confidence": "self-attested",
     "total_lines_seen": 184,
     "fix_count": 3,
