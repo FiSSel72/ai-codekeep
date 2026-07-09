@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+// ai-codekeep ledger engine — no runtime dependencies beyond Node + git.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const MODES = ["off", "minimal", "standard", "verbose", "audit"];
+const TRAILER_KEYS = ["AI-Authored", "AI-Model", "Change-Reason", "Change-Class"];
+const HOTSPOT_THRESHOLD = 0.3;
+
+function git(args, cwd) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+}
+
+function repoRoot() {
+  try {
+    return git(["rev-parse", "--show-toplevel"], process.cwd());
+  } catch {
+    console.error("ai-codekeep: not inside a git repository.");
+    process.exit(1);
+  }
+}
+
+function loadJSON(file, fallback) {
+  if (!existsSync(file)) return fallback;
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    console.error(`ai-codekeep: could not parse ${file}, refusing to overwrite it.`);
+    process.exit(1);
+  }
+}
+
+function saveJSON(file, obj) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(obj, null, 2) + "\n", "utf8");
+}
+
+function paths(root) {
+  const dir = path.join(root, ".ai-provenance");
+  return {
+    dir,
+    ledger: path.join(dir, "ledger.json"),
+    config: path.join(dir, "config.json"),
+    state: path.join(dir, "state.json"),
+  };
+}
+
+function parseTrailers(message) {
+  const out = {};
+  for (const line of message.split("\n")) {
+    const match = line.match(/^([A-Za-z-]+):\s*(.+)$/);
+    if (match && TRAILER_KEYS.includes(match[1])) {
+      out[match[1]] = match[2].trim();
+    }
+  }
+  return out;
+}
+
+function readNotes(sha, ref, root) {
+  try {
+    const raw = git(["notes", `--ref=${ref}`, "show", sha], root);
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { raw };
+    }
+  } catch {
+    return null;
+  }
+}
+
+// Best-effort interop: git-ai / whogitit both publish per-line stats under
+// their own notes refs. We don't assume a fixed schema — if a note exposes
+// an aiShare-like field for a file, prefer it over our own trailer heuristic.
+function notesFileShare(notes, filePath) {
+  if (!notes || typeof notes !== "object") return null;
+  const candidates = [notes.files, notes.attribution, notes.lines];
+  for (const c of candidates) {
+    if (c && typeof c === "object" && c[filePath]) {
+      const entry = c[filePath];
+      if (typeof entry.aiShare === "number") return entry.aiShare;
+      if (typeof entry.ai_share === "number") return entry.ai_share;
+    }
+  }
+  return null;
+}
+
+function getCommitInfo(sha, root) {
+  const raw = git(["show", "--numstat", "--format=%H%n%B%x00", sha], root);
+  const [head, rest] = [raw.slice(0, 40), raw.slice(40)];
+  const sepIndex = rest.indexOf("\x00");
+  const message = rest.slice(0, sepIndex).trim();
+  const numstatBlock = rest.slice(sepIndex + 1).trim();
+  const files = [];
+  if (numstatBlock) {
+    for (const line of numstatBlock.split("\n")) {
+      const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+      if (!m) continue;
+      const added = m[1] === "-" ? 0 : parseInt(m[1], 10);
+      const deleted = m[2] === "-" ? 0 : parseInt(m[2], 10);
+      files.push({ path: m[3], added, deleted, total: added + deleted });
+    }
+  }
+  return { sha: head, message, files };
+}
+
+function commitList(root, range, commit, statePath) {
+  if (commit) return [git(["rev-parse", commit], root)];
+  if (range) {
+    const out = git(["log", "--format=%H", "--reverse", range], root);
+    return out ? out.split("\n") : [];
+  }
+  // No explicit range: resume from the last commit we processed. On the
+  // very first run (no state yet) that means the whole history, so a fresh
+  // install backfills instead of only ever seeing the single latest commit.
+  const state = loadJSON(statePath, {});
+  const logArgs = state.last_processed
+    ? ["log", "--format=%H", "--reverse", `${state.last_processed}..HEAD`]
+    : ["log", "--format=%H", "--reverse"];
+  const out = git(logArgs, root);
+  return out ? out.split("\n") : [];
+}
+
+function emptyEntry() {
+  return {
+    ai_share: 0,
+    last_touched_by: null,
+    confidence: "unknown",
+    total_lines_seen: 0,
+    fix_count: 0,
+    revert_count: 0,
+    risk_score: 0,
+    history: [],
+  };
+}
+
+function updateEntryRiskScore(entry) {
+  const churnNorm = Math.min(1, entry.total_lines_seen / 200);
+  const fixRateNorm = Math.min(1, entry.fix_count / 5);
+  entry.risk_score = Math.round(entry.ai_share * churnNorm * fixRateNorm * 100) / 100;
+}
+
+function cmdUpdate(root, args) {
+  const { ledger, config, state } = paths(root);
+  const rangeArg = flag(args, "--range");
+  const commitArg = flag(args, "--commit");
+  const shas = commitList(root, rangeArg, commitArg, state);
+  if (shas.length === 0) {
+    console.log("ai-codekeep: no commits to process.");
+    return;
+  }
+  const data = loadJSON(ledger, {});
+
+  for (const sha of shas) {
+    const info = getCommitInfo(sha, root);
+    const trailers = parseTrailers(info.message);
+    const notes =
+      readNotes(sha, "ai", root) || readNotes(sha, "whogitit", root);
+    const trailerShare = trailers["AI-Authored"]
+      ? parseFloat(trailers["AI-Authored"]) / 100
+      : null;
+    const reason = trailers["Change-Reason"] || null;
+    const changeClass = trailers["Change-Class"] || null;
+
+    for (const f of info.files) {
+      if (f.total === 0) continue;
+      const entry = data[f.path] || emptyEntry();
+
+      const noteShare = notesFileShare(notes, f.path);
+      const commitFileShare = noteShare ?? trailerShare;
+      const confidence = noteShare != null ? "notes" : trailerShare != null ? "self-attested" : "unknown";
+
+      if (commitFileShare != null) {
+        const priorLines = entry.total_lines_seen;
+        entry.ai_share =
+          priorLines + f.total === 0
+            ? commitFileShare
+            : (entry.ai_share * priorLines + commitFileShare * f.total) /
+              (priorLines + f.total);
+        entry.last_touched_by = commitFileShare >= 0.5 ? "ai" : "human";
+        entry.confidence = confidence;
+      } else {
+        entry.last_touched_by = entry.last_touched_by || "human";
+      }
+      entry.total_lines_seen += f.total;
+
+      if (changeClass) {
+        if (changeClass.startsWith("bugfix")) entry.fix_count += 1;
+        if (changeClass === "revert") entry.revert_count += 1;
+      }
+
+      entry.history.push({
+        commit: sha.slice(0, 7),
+        reason,
+        class: changeClass,
+        author: entry.last_touched_by,
+      });
+
+      updateEntryRiskScore(entry);
+      data[f.path] = entry;
+    }
+  }
+
+  saveJSON(ledger, data);
+  if (!existsSync(config)) saveJSON(config, { mode: "standard" });
+  saveJSON(state, { last_processed: git(["rev-parse", "HEAD"], root) });
+  console.log(`ai-codekeep: updated ledger for ${shas.length} commit(s), ${Object.keys(data).length} file(s) tracked.`);
+}
+
+function cmdReport(root, args) {
+  const { ledger } = paths(root);
+  const data = loadJSON(ledger, {});
+  const files = Object.entries(data).map(([file, e]) => ({ file, ...e }));
+  files.sort((a, b) => b.risk_score - a.risk_score);
+
+  const topN = parseInt(flag(args, "--top") || "10", 10);
+  const asJson = args.includes("--json");
+
+  const totalLines = files.reduce((s, f) => s + f.total_lines_seen, 0);
+  const weightedAi = files.reduce((s, f) => s + f.ai_share * f.total_lines_seen, 0);
+  const projectAiShare = totalLines ? weightedAi / totalLines : 0;
+  const hotspots = files.filter((f) => f.risk_score >= HOTSPOT_THRESHOLD);
+  const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.fix_count === 0 && f.history.every((h) => h.author === "ai"));
+
+  if (asJson) {
+    console.log(
+      JSON.stringify(
+        { project_ai_share: projectAiShare, hotspot_count: hotspots.length, unreviewed_ai_debt: unreviewed.length, files: files.slice(0, topN) },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  console.log(`Project AI share: ${(projectAiShare * 100).toFixed(1)}%`);
+  console.log(`Hotspots (risk >= ${HOTSPOT_THRESHOLD}): ${hotspots.length}`);
+  console.log(`Unreviewed AI debt (never touched by a human): ${unreviewed.length}`);
+  console.log("");
+  console.log("Top files by risk score:");
+  for (const f of files.slice(0, topN)) {
+    console.log(
+      `  ${f.risk_score.toFixed(2)}  ${f.file}  (ai ${(f.ai_share * 100).toFixed(0)}%, fixes ${f.fix_count}, last touched by ${f.last_touched_by})`
+    );
+  }
+}
+
+function cmdMode(root, args) {
+  const { config } = paths(root);
+  const level = args[0];
+  if (!level) {
+    const current = loadJSON(config, { mode: "off" });
+    console.log(`ai-codekeep: current mode is "${current.mode}".`);
+    return;
+  }
+  if (!MODES.includes(level)) {
+    console.error(`ai-codekeep: unknown mode "${level}". Valid modes: ${MODES.join(", ")}`);
+    process.exit(1);
+  }
+  saveJSON(config, { mode: level, updated: new Date().toISOString() });
+  console.log(`ai-codekeep: mode set to "${level}".`);
+}
+
+function cmdStatus(root) {
+  const { ledger, config } = paths(root);
+  const cfg = loadJSON(config, { mode: "off" });
+  const data = loadJSON(ledger, {});
+  console.log(`mode: ${cfg.mode}`);
+  console.log(`files tracked: ${Object.keys(data).length}`);
+}
+
+function flag(args, name) {
+  const idx = args.indexOf(name);
+  return idx === -1 ? null : args[idx + 1];
+}
+
+function main() {
+  const [, , sub, ...rest] = process.argv;
+  const root = repoRoot();
+  switch (sub) {
+    case "update":
+      return cmdUpdate(root, rest);
+    case "report":
+      return cmdReport(root, rest);
+    case "mode":
+      return cmdMode(root, rest);
+    case "status":
+      return cmdStatus(root);
+    default:
+      console.log("usage: ai-codekeep <update|report|mode|status> [options]");
+      console.log("  update [--range A..B | --commit SHA]");
+      console.log("  report [--json] [--top N]");
+      console.log("  mode [off|minimal|standard|verbose|audit]");
+      console.log("  status");
+      process.exit(sub ? 1 : 0);
+  }
+}
+
+main();

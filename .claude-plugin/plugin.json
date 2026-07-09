@@ -1,0 +1,16 @@
+{
+  "name": "ai-codekeep",
+  "version": "0.1.0",
+  "description": "Tracks AI vs human authorship per file and links it to downstream bugs/rework, with configurable verbosity modes for commits and code.",
+  "author": "ai-codekeep contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/<you>/ai-codekeep",
+  "skills": [
+    "./skills/ai-codekeep/SKILL.md"
+  ],
+  "commands": [
+    "./commands/ai-track.md",
+    "./commands/ai-track-report.md",
+    "./commands/ai-track-mode.md"
+  ]
+}
