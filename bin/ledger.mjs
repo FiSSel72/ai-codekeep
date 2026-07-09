@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
-const TRAILER_KEYS = ["AI-Authored", "AI-Model", "Change-Reason", "Change-Class"];
+const TRAILER_KEYS = ["AI-Authored", "AI-Model", "Change-Reason", "Change-Class", "Incident-Linked"];
 const HOTSPOT_THRESHOLD = 0.3;
 
 function git(args, cwd) {
@@ -134,6 +134,7 @@ function emptyEntry() {
     total_lines_seen: 0,
     fix_count: 0,
     revert_count: 0,
+    incident_count: 0,
     risk_score: 0,
     history: [],
   };
@@ -166,6 +167,7 @@ function cmdUpdate(root, args) {
       : null;
     const reason = trailers["Change-Reason"] || null;
     const changeClass = trailers["Change-Class"] || null;
+    const incidentLinked = trailers["Incident-Linked"] === "true";
 
     for (const f of info.files) {
       if (f.total === 0) continue;
@@ -193,12 +195,14 @@ function cmdUpdate(root, args) {
         if (changeClass.startsWith("bugfix")) entry.fix_count += 1;
         if (changeClass === "revert") entry.revert_count += 1;
       }
+      if (incidentLinked) entry.incident_count += 1;
 
       entry.history.push({
         commit: sha.slice(0, 7),
         reason,
         class: changeClass,
         author: entry.last_touched_by,
+        incident: incidentLinked,
       });
 
       updateEntryRiskScore(entry);
@@ -227,10 +231,37 @@ function cmdReport(root, args) {
   const hotspots = files.filter((f) => f.risk_score >= HOTSPOT_THRESHOLD);
   const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.fix_count === 0 && f.history.every((h) => h.author === "ai"));
 
+  // Attribution-segmented incident rate: a git-only approximation of DORA's
+  // Change Failure Rate, split by who authored the commit. Only meaningful
+  // once at least one commit has actually been marked Incident-Linked —
+  // otherwise it's silently omitted rather than shown as a misleading 0%.
+  const commitsByAuthor = { ai: 0, human: 0 };
+  const incidentsByAuthor = { ai: 0, human: 0 };
+  for (const f of files) {
+    for (const h of f.history) {
+      if (h.author !== "ai" && h.author !== "human") continue;
+      commitsByAuthor[h.author] += 1;
+      if (h.incident) incidentsByAuthor[h.author] += 1;
+    }
+  }
+  const totalIncidents = incidentsByAuthor.ai + incidentsByAuthor.human;
+  const incidentRate = totalIncidents
+    ? {
+        ai: commitsByAuthor.ai ? incidentsByAuthor.ai / commitsByAuthor.ai : 0,
+        human: commitsByAuthor.human ? incidentsByAuthor.human / commitsByAuthor.human : 0,
+      }
+    : null;
+
   if (asJson) {
     console.log(
       JSON.stringify(
-        { project_ai_share: projectAiShare, hotspot_count: hotspots.length, unreviewed_ai_debt: unreviewed.length, files: files.slice(0, topN) },
+        {
+          project_ai_share: projectAiShare,
+          hotspot_count: hotspots.length,
+          unreviewed_ai_debt: unreviewed.length,
+          incident_rate_by_attribution: incidentRate,
+          files: files.slice(0, topN),
+        },
         null,
         2
       )
@@ -241,6 +272,11 @@ function cmdReport(root, args) {
   console.log(`Project AI share: ${(projectAiShare * 100).toFixed(1)}%`);
   console.log(`Hotspots (risk >= ${HOTSPOT_THRESHOLD}): ${hotspots.length}`);
   console.log(`Unreviewed AI debt (never touched by a human): ${unreviewed.length}`);
+  if (incidentRate) {
+    console.log(
+      `Incident rate — AI-authored: ${(incidentRate.ai * 100).toFixed(1)}%, human-authored: ${(incidentRate.human * 100).toFixed(1)}% (of each group's commits)`
+    );
+  }
   console.log("");
   console.log("Top files by risk score:");
   for (const f of files.slice(0, topN)) {

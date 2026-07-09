@@ -16,6 +16,9 @@
 - **`fix_count`** — number of commits against this file whose `Change-Class`
   starts with `bugfix`.
 - **`revert_count`** — number of commits with `Change-Class: revert`.
+- **`incident_count`** — number of commits explicitly marked
+  `Incident-Linked: true` (opt-in, separate from `fix_count`, which counts
+  any bugfix-classed commit whether or not it was tied to a real incident).
 - **`risk_score`** — see below.
 
 ## Risk score (starting heuristic — tune per project)
@@ -34,6 +37,18 @@ the intersection surfaces. The constants (200 lines, 5 fixes) are arbitrary
 normalization points, not calibrated against real data yet — treat them as a
 starting point to adjust once you have a few months of history.
 
+### Relationship to DORA's Change Failure Rate
+
+`risk_score` is a git-only leading indicator, not a substitute for DORA's
+Change Failure Rate or MTTR — it has no visibility into deploys or
+production incidents, only fix/revert commits in git history, and a
+`bugfix` commit class is a weak proxy for "this caused a production
+failure." Report it as "worth investigating," never as a reliability
+metric. If you want something closer to a real, attribution-segmented
+Change Failure Rate, use `incident_count` below, which requires explicitly
+marking a commit as incident-linked rather than inferring it from class
+alone.
+
 ## Project-level (from `ai-codekeep report`)
 
 - **Project AI share** — total-lines-weighted average of every tracked
@@ -44,6 +59,11 @@ starting point to adjust once you have a few months of history.
 - **Unreviewed AI debt** — files where `last_touched_by == "ai"` and every
   entry in `history` was authored by AI (no human has touched the file since
   it was introduced).
+- **Incident rate by attribution** — of all AI-authored commits across the
+  project, what share were marked `Incident-Linked: true`, versus the same
+  for human-authored commits. Omitted from the report entirely until at
+  least one commit has ever been marked incident-linked, so it never shows
+  a misleading 0%/0% when the field simply isn't in use yet.
 
 ## Change-level
 
@@ -53,6 +73,16 @@ starting point to adjust once you have a few months of history.
   `revert`. `bugfix-of-ai-code` is the category the rest of this system
   exists to produce: it's the difference between "AI wrote this" and "AI
   wrote this and it needed a human fix."
+
+## Design constraint: file-level, not author-level
+
+`history[].author` is deliberately always `"ai"` or `"human"` — never a real
+identity. This is intentional, not a missing feature: per
+[SPACE](https://queue.acm.org/detail.cfm?id=3454124)'s warning against
+Activity metrics doubling as individual performance signals, this system
+should never grow a per-engineer dimension. If you're extending
+ai-codekeep, keep it that way — see also
+[SECURITY.md](../SECURITY.md#security--privacy).
 
 ## Explicitly not measured
 

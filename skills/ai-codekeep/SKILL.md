@@ -44,9 +44,14 @@ with the most reverts this month."
        `last_touched_by: "ai"` and the class is a fix, set
        `Change-Class: bugfix-of-ai-code` — this is the signal the whole
        system exists to produce.
-     - If no reason can be inferred and mode is `standard` or higher, **ask
-       the user** for a one-line reason before committing. Do not skip this
-       silently.
+     - If no reason can be inferred:
+       - At `standard` or `verbose`, set `Change-Reason: unspecified` and
+         commit anyway — don't interrupt the commit to ask. A forced prompt
+         on an unpredictable subset of commits is exactly the kind of flow
+         interruption this system should avoid introducing.
+       - At `audit`, **ask the user** for a one-line reason before
+         committing and do not skip silently — a team on `audit` has
+         explicitly opted into that cost.
    - Append trailers to the commit message per the current mode's trailer
      detail (see MODES.md). Example at `standard`:
      ```
@@ -55,6 +60,11 @@ with the most reverts this month."
      Change-Reason: fix null-deref reported in issue #412
      Change-Class: bugfix-of-ai-code
      ```
+     If this commit is genuinely resolving a production incident (not just
+     a routine bugfix), add `Incident-Linked: true` — this feeds a
+     DORA-style Change-Failure-Rate-by-attribution number in reports (see
+     [docs/METRICS.md](../../docs/METRICS.md)) and should be used sparingly
+     and honestly, not on every bugfix.
    - Run `node bin/ledger.mjs update --commit HEAD` (or the equivalent path
      to the installed copy) after the commit to update
      `.ai-provenance/ledger.json`.
@@ -64,8 +74,12 @@ with the most reverts this month."
 If mode is `standard` or higher and you are performing the merge yourself:
 before finalizing, run `node bin/ledger.mjs report --range <base>..<head>` and
 write its summary (AI-share delta, new/worsened hotspots, net fix-count of
-AI-authored code since the branch point) into the merge commit body. Do not
-merge silently past a newly-created hotspot without naming it.
+AI-authored code since the branch point) into the merge commit body.
+
+At `standard`/`verbose` this is informational only — name any new hotspot in
+the summary, but complete the merge without blocking on it. At `audit`,
+treat a newly-created hotspot as a real gate: stop and confirm with the user
+before completing the merge.
 
 ## When asked for a report
 

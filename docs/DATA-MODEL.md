@@ -37,10 +37,11 @@ One entry per file path, keyed by path relative to repo root:
     "total_lines_seen": 184,
     "fix_count": 3,
     "revert_count": 0,
+    "incident_count": 1,
     "risk_score": 0.64,
     "history": [
-      { "commit": "a1b2c3d", "reason": "initial implementation", "class": "feature", "author": "ai" },
-      { "commit": "d4e5f6a", "reason": "fix race condition (issue #88)", "class": "bugfix-of-ai-code", "author": "human" }
+      { "commit": "a1b2c3d", "reason": "initial implementation", "class": "feature", "author": "ai", "incident": false },
+      { "commit": "d4e5f6a", "reason": "fix race condition (issue #88)", "class": "bugfix-of-ai-code", "author": "human", "incident": true }
     ]
   }
 }
@@ -56,7 +57,13 @@ AI-Authored: 82%
 AI-Model: claude-sonnet-5
 Change-Reason: fix null-deref reported in issue #412
 Change-Class: bugfix-of-ai-code
+Incident-Linked: true
 ```
+
+`Incident-Linked` is optional and off by default (parsed as `false` unless
+the literal string `"true"` is present) — set it when a commit is actually
+tied to a production incident, not for routine bugfixes, so `incident_count`
+stays a meaningfully narrower signal than `fix_count`.
 
 ## Interop with git-ai / whogitit
 

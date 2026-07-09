@@ -54,6 +54,16 @@ Per-file AI share, confidence, fix count, revert count, and a risk score
 AI-heavy and demonstrably expensive — not just AI-heavy. Full definitions in
 [docs/METRICS.md](docs/METRICS.md).
 
+## What this is not
+
+ai-codekeep is a file-level code-quality signal, not an individual
+productivity or performance-evaluation system. The ledger has no identity
+dimension — `history[].author` is always `"ai"` or `"human"`, never a real
+name — and was never validated as a measure of any one engineer's output.
+This follows the [SPACE framework](https://queue.acm.org/detail.cfm?id=3454124)'s
+own warning against over-indexing on Activity-style metrics: read and report
+this data at the file/repo level, not per person.
+
 ## CLI
 
 ```

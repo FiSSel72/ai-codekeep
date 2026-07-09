@@ -17,6 +17,12 @@
 - **Opt-in by design.** A repo with no `.ai-provenance/config.json` is
   treated as `off` — no files are created, no commit trailers are added,
   until someone explicitly runs `ai-codekeep mode <level>`.
+- **Not an individual performance signal.** The ledger tracks files, not
+  people — `history[].author` is always `"ai"` or `"human"`, never an
+  identity, and there is no per-engineer aggregation anywhere in the tool.
+  Don't build per-engineer scorecards on top of this data; it wasn't
+  designed or validated for that use, and doing so is the exact misuse the
+  SPACE framework warns against.
 
 Found a security issue? Open an issue on the repo rather than a PR with the
 details, so it can be triaged privately first.
