@@ -18,12 +18,17 @@
 - **Opt-in by design.** A repo with no `.ai-codekeep/config.json` is
   treated as `off` — no files are created, no commit trailers are added,
   until someone explicitly runs `ai-codekeep mode <level>`.
-- **Not an individual performance signal.** The ledger tracks files, not
-  people — `history[].author` is always `"ai"` or `"human"`, never an
-  identity, and there is no per-engineer aggregation anywhere in the tool.
-  Don't build per-engineer scorecards on top of this data; it wasn't
-  designed or validated for that use, and doing so is the exact misuse the
-  SPACE framework warns against.
+- **Not an individual performance signal — by policy, not by cryptography.**
+  The ledger tracks files, not people: `history[].author` is always `"ai"`
+  or `"human"`, never an identity, and there is no per-engineer aggregation
+  anywhere in the tool. Be clear-eyed about what that does and doesn't
+  protect: trailers are attached to ordinary git commits, which carry
+  author names, so plain `git log` can correlate AI share with individuals
+  regardless of what this tool does. ai-codekeep's contribution is refusing
+  to build or normalize that view — it wasn't designed or validated for
+  performance evaluation, and using commit data that way is the exact
+  misuse the SPACE framework warns against. If that boundary matters in
+  your org, enforce it as a working agreement.
 
 Found a security issue? Open an issue on the repo rather than a PR with the
 details, so it can be triaged privately first.

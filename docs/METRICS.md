@@ -91,6 +91,13 @@ should never grow a per-engineer dimension. If you're extending
 ai-codekeep, keep it that way — see also
 [SECURITY.md](../SECURITY.md#security--privacy).
 
+To be precise about the boundary: this constraint governs what the *tool*
+computes, not what git makes possible. Trailers sit in commits that carry
+author names, so per-person correlation is inherently derivable with plain
+git by anyone determined to do it. The constraint's value is that
+ai-codekeep never produces, normalizes, or legitimizes that view — a
+policy line for contributors, not a technical safeguard for teams.
+
 ## Explicitly not measured
 
 - Raw lines of code as a standalone metric — see

@@ -61,12 +61,19 @@ AI-heavy and demonstrably expensive — not just AI-heavy. Full definitions in
 ## What this is not
 
 ai-codekeep is a file-level code-quality signal, not an individual
-productivity or performance-evaluation system. The ledger has no identity
-dimension — `history[].author` is always `"ai"` or `"human"`, never a real
-name — and was never validated as a measure of any one engineer's output.
-This follows the [SPACE framework](https://queue.acm.org/detail.cfm?id=3454124)'s
-own warning against over-indexing on Activity-style metrics: read and report
-this data at the file/repo level, not per person.
+productivity or performance-evaluation system. The tool never aggregates by
+person — `history[].author` is always `"ai"` or `"human"`, never a real
+name — and none of its metrics were validated as a measure of any one
+engineer's output.
+
+One honest caveat: that's a policy choice, not a technical guarantee.
+Trailers live in commits and commits carry author names, so anyone with
+`git log` could derive per-person numbers themselves — no tool can prevent
+that. What we can do is refuse to make it easy: per the
+[SPACE framework](https://queue.acm.org/detail.cfm?id=3454124)'s warning
+against Activity-style metrics doubling as performance signals, ai-codekeep
+will never ship a per-engineer view, and if your team needs that boundary
+enforced, it needs a team agreement — not a tool feature.
 
 ## CLI
 
