@@ -127,20 +127,33 @@ function getCommitInfo(sha, root) {
   return { sha: head, timestamp: parseInt(atStr, 10), message, files };
 }
 
-function commitList(root, range, commit, statePath) {
+function commitList(root, range, commit, state) {
   if (commit) return [git(["rev-parse", commit], root)];
   if (range) {
     const out = git(["log", "--format=%H", "--reverse", range], root);
     return out ? out.split("\n") : [];
   }
-  // No explicit range: resume from the last commit we processed. On the
-  // very first run (no state yet) that means the whole history, so a fresh
-  // install backfills instead of only ever seeing the single latest commit.
-  const state = loadJSON(statePath, {});
-  const logArgs = state.last_processed
-    ? ["log", "--format=%H", "--reverse", `${state.last_processed}..HEAD`]
-    : ["log", "--format=%H", "--reverse"];
-  const out = git(logArgs, root);
+  // No explicit range: resume from the last commit a bare update reached.
+  // On the very first run (no state yet) that means the whole history, so a
+  // fresh install backfills instead of only ever seeing the latest commit.
+  if (state.last_processed) {
+    try {
+      const out = git(
+        ["log", "--format=%H", "--reverse", `${state.last_processed}..HEAD`],
+        root
+      );
+      return out ? out.split("\n") : [];
+    } catch {
+      // The commit we resumed from no longer exists — a rebase, amend, or
+      // squash rewrote it away. Rescanning the full history is safe because
+      // cmdUpdate dedups against the processed set, so surviving commits
+      // won't be double-counted.
+      console.error(
+        "ai-codekeep: previously-processed commit not found (history may have been rewritten) — rescanning full history."
+      );
+    }
+  }
+  const out = git(["log", "--format=%H", "--reverse"], root);
   return out ? out.split("\n") : [];
 }
 
@@ -166,12 +179,23 @@ function updateEntryRiskScore(entry) {
 }
 
 function cmdUpdate(root, args) {
-  const { ledger, config, state } = paths(root);
+  const { ledger, config, state: statePath } = paths(root);
   const rangeArg = flag(args, "--range");
   const commitArg = flag(args, "--commit");
-  const shas = commitList(root, rangeArg, commitArg, state);
+  const state = loadJSON(statePath, {});
+  // Every commit ever ingested, so update is idempotent no matter how it's
+  // triggered — the post-commit hook and an agent both running
+  // `update --commit HEAD` on the same commit must not double-count it.
+  const processed = new Set(state.processed || []);
+  const candidates = commitList(root, rangeArg, commitArg, state);
+  const shas = candidates.filter((sha) => !processed.has(sha));
+  const skipped = candidates.length - shas.length;
   if (shas.length === 0) {
-    console.log("ai-codekeep: no commits to process.");
+    console.log(
+      skipped
+        ? `ai-codekeep: nothing to do — ${skipped} commit(s) already in the ledger.`
+        : "ai-codekeep: no commits to process."
+    );
     return;
   }
   const data = loadJSON(ledger, {});
@@ -230,12 +254,25 @@ function cmdUpdate(root, args) {
       updateEntryRiskScore(entry);
       data[f.path] = entry;
     }
+    processed.add(sha);
   }
 
   saveJSON(ledger, data);
   if (!existsSync(config)) saveJSON(config, { mode: "standard" });
-  saveJSON(state, { last_processed: git(["rev-parse", "HEAD"], root) });
-  console.log(`ai-codekeep: updated ledger for ${shas.length} commit(s), ${Object.keys(data).length} file(s) tracked.`);
+  // Only a bare update (a full catch-up to HEAD) may advance last_processed.
+  // A targeted --commit/--range run only looked at the commits it was given,
+  // so letting it jump last_processed to HEAD would make the next bare
+  // update silently skip everything in between.
+  const newState = { ...state, processed: [...processed] };
+  if (!rangeArg && !commitArg) {
+    newState.last_processed = git(["rev-parse", "HEAD"], root);
+  }
+  saveJSON(statePath, newState);
+  console.log(
+    `ai-codekeep: updated ledger for ${shas.length} commit(s)` +
+      (skipped ? ` (${skipped} already processed, skipped)` : "") +
+      `, ${Object.keys(data).length} file(s) tracked.`
+  );
 }
 
 function cmdReport(root, args) {

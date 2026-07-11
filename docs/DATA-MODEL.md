@@ -23,12 +23,28 @@ uses it verbatim before appending the trailer — see
 ## `.ai-codekeep/state.json`
 
 ```json
-{ "last_processed": "369add62ba9fd676e0d21c8317cfe7ce949e69b6" }
+{
+  "last_processed": "369add62ba9fd676e0d21c8317cfe7ce949e69b6",
+  "processed": [
+    "1c0ffee4a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "369add62ba9fd676e0d21c8317cfe7ce949e69b6"
+  ]
+}
 ```
 
-Tracks the last commit `ai-codekeep update` has seen, so a bare `update`
-(no `--range`/`--commit`) resumes from there — or backfills the entire
-history on the very first run, when no state exists yet.
+`processed` is the full set of commits ever ingested, and it's what makes
+`update` idempotent: re-running it on a commit that's already in the ledger
+is a no-op, so overlapping triggers (a `post-commit` hook *and* an agent
+both running `update --commit HEAD`) can't double-count anything. It grows
+by one 40-char SHA per commit — negligible for years of typical history.
+
+`last_processed` is only an optimization: it marks how far a *bare*
+`update` has caught up, so the next one can scan `last_processed..HEAD`
+instead of the whole log. Targeted `--commit`/`--range` runs never advance
+it — they only looked at the commits they were given. If the commit it
+points at is rewritten away (rebase, squash, amend), `update` warns and
+rescans the full history; the `processed` set keeps that rescan from
+double-counting the commits that survived.
 
 ## `.ai-codekeep/ledger.json`
 
