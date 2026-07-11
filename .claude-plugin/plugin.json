@@ -11,6 +11,7 @@
   "commands": [
     "./commands/ai-track.md",
     "./commands/ai-track-report.md",
-    "./commands/ai-track-mode.md"
+    "./commands/ai-track-mode.md",
+    "./commands/ai-track-message.md"
   ]
 }

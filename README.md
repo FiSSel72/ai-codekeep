@@ -69,15 +69,22 @@ this data at the file/repo level, not per person.
 ```
 node bin/ledger.mjs status
 node bin/ledger.mjs mode <off|minimal|standard|verbose|audit>
+node bin/ledger.mjs ask-for-message <on|off>
 node bin/ledger.mjs update [--range A..B | --commit SHA]
 node bin/ledger.mjs report [--json] [--top N]
 ```
 
+`ask-for-message` (default off) makes the agent ask you for the commit
+subject/body and use it verbatim instead of drafting one itself — the
+trailer still gets appended either way. See
+[SKILL.md](skills/ai-codekeep/SKILL.md#commit-message-authorship).
+
 ## Claude Code usage
 
 Once installed, the skill (`skills/ai-codekeep/SKILL.md`) triggers
-automatically around commits and merges in a tracked repo, and three slash
-commands are available: `/ai-track`, `/ai-track-report`, `/ai-track-mode`.
+automatically around commits and merges in a tracked repo, and four slash
+commands are available: `/ai-track`, `/ai-track-report`, `/ai-track-mode`,
+`/ai-track-message`.
 
 ## Status
 

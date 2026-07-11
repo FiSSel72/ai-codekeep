@@ -1,18 +1,24 @@
 # Data model
 
-Two files live under `.ai-provenance/` at the repo root. Both are plain JSON,
-diffable, and safe to commit — whether you commit them or `.gitignore` them
-is a team choice (see [SECURITY.md](../SECURITY.md) if `reason` text might
-ever contain sensitive detail).
+Three files live under `.ai-provenance/` at the repo root. All are plain
+JSON, diffable, and safe to commit — whether you commit them or
+`.gitignore` them is a team choice (see [SECURITY.md](../SECURITY.md) if
+`reason` text might ever contain sensitive detail).
 
 ## `.ai-provenance/config.json`
 
 ```json
 {
   "mode": "standard",
+  "ask_for_commit_message": false,
   "updated": "2026-07-09T12:00:00.000Z"
 }
 ```
+
+`ask_for_commit_message` (default `false`) controls whether the agent
+drafts the commit subject/body itself, or asks the user for it first and
+uses it verbatim before appending the trailer — see
+[SKILL.md](../skills/ai-codekeep/SKILL.md#commit-message-authorship).
 
 ## `.ai-provenance/state.json`
 
@@ -52,23 +58,41 @@ constantly-stale precomputed value:
 }
 ```
 
-## Commit trailers
+## Commit trailer: Ai-Codekeep-Ledger
 
-Parsed from the commit message body, one `Key: value` per line, in whatever
-detail the active mode specifies (see [MODES.md](MODES.md)):
+This is the *only* place ai-codekeep writes into a commit message, and it's
+a write-only signal, not a record — the moment `bin/ledger.mjs update` reads
+it, the data it describes lives in `ledger.json` above, and the trailer is
+disposable. Never treat the commit message as the source of truth for
+"what does ai-codekeep think about this file"; treat the ledger as that.
+This is deliberate: a growing block of provenance trailer lines is exactly
+the kind of commit-message noise that disrupts teams with clean-history or
+squash-merge conventions, so the trailer stays capped at two lines,
+regardless of mode.
+
+Two trailer lines, at most:
 
 ```
-AI-Authored: 82%
-AI-Model: claude-sonnet-5
+Ai-Codekeep-Ledger: ai=82;class=bugfix-of-ai-code;incident=false
 Change-Reason: fix null-deref reported in issue #412
-Change-Class: bugfix-of-ai-code
-Incident-Linked: true
 ```
 
-`Incident-Linked` is optional and off by default (parsed as `false` unless
-the literal string `"true"` is present) — set it when a commit is actually
-tied to a production incident, not for routine bugfixes, so `incident_count`
-stays a meaningfully narrower signal than `fix_count`.
+`Ai-Codekeep-Ledger` is a single `;`-separated `key=value` list — never
+multiple separate trailer lines, so escalating detail across modes (see
+[MODES.md](MODES.md)) only ever adds fields to this one value, it doesn't
+add new lines:
+
+| Field | Meaning | Present from |
+|---|---|---|
+| `ai` | AI-authored percentage for this commit (0-100) | `minimal` |
+| `class` | `feature`/`refactor`/`bugfix`/`bugfix-of-ai-code`/`revert` | `standard` |
+| `incident` | `true` only if genuinely tied to a production incident, otherwise omitted/`false` | `standard` |
+| `model` | model identifier, e.g. `claude-sonnet-5` | `audit` |
+| `session` | opaque session/prompt reference for full traceability | `audit` |
+
+`Change-Reason` is plain free text, not part of the compact trailer — a
+reason is meant to be read as prose, not parsed, so it stays as ordinary
+human-readable content rather than being packed into `key=value` form.
 
 ## Interop with git-ai / whogitit
 

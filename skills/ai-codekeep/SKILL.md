@@ -12,8 +12,13 @@ with the most reverts this month."
 
 ## Principles
 
-1. **Ledger and trailers over inline comments.** Default storage is a commit
-   trailer plus one entry in `.ai-provenance/ledger.json`. Never scatter
+1. **The ledger is the record; the trailer is just the doorbell.** A commit
+   gets one compact `Ai-Codekeep-Ledger:` trailer plus a `Change-Reason:`
+   line — nothing else. That trailer is a write-only signal for
+   `bin/ledger.mjs update` to ingest immediately after the commit; once
+   ingested, **`.ai-provenance/ledger.json` is the authoritative, queryable
+   record** — don't point anyone at the commit message to answer "what does
+   this tool think about this file," point them at the ledger. Never scatter
    "written by AI" comments through source files unless the active mode is
    `verbose` or `audit` (see [docs/MODES.md](../../docs/MODES.md)) — inline
    provenance comments rot and clutter diffs faster than they help.
@@ -31,19 +36,28 @@ with the most reverts this month."
 
 ## Before committing
 
-1. Determine the current mode: read `.ai-provenance/config.json` (`mode`
-   field). If the file doesn't exist, treat the repo as `off` and do nothing
-   below — do not create ai-codekeep files in a repo that hasn't opted in.
+1. Determine the current mode and message-authorship setting: read
+   `.ai-provenance/config.json` (`mode` and `ask_for_commit_message`
+   fields). If the file doesn't exist, treat the repo as `off` and do
+   nothing below — do not create ai-codekeep files in a repo that hasn't
+   opted in.
 2. If mode is not `off`:
+   - If `ask_for_commit_message` is `true`: ask the user for the commit
+     subject/body *before* drafting anything yourself, and use what they
+     give you verbatim — don't rewrite, expand, or "clean up" their
+     wording (e.g. a user who answers `wip: updated 1 2 3` gets exactly
+     that as the message, trailers appended after it). If it's `false`
+     (the default), draft the message yourself as you normally would. This
+     is a per-repo toggle, not a per-commit judgment call — check it once,
+     don't guess based on how the change looks.
    - Compute this commit's AI share: (lines/hunks you authored this session)
      / (total changed lines), per touched file.
    - Determine the change reason and class:
      - Look for a linked issue/PR number or failing test name in the
        conversation or branch name first.
      - If this change modifies a file whose ledger entry has
-       `last_touched_by: "ai"` and the class is a fix, set
-       `Change-Class: bugfix-of-ai-code` — this is the signal the whole
-       system exists to produce.
+       `last_touched_by: "ai"` and the class is a fix, set `class=bugfix-of-ai-code`
+       in the trailer — this is the signal the whole system exists to produce.
      - If no reason can be inferred:
        - At `standard` or `verbose`, set `Change-Reason: unspecified` and
          commit anyway — don't interrupt the commit to ask. A forced prompt
@@ -52,22 +66,24 @@ with the most reverts this month."
        - At `audit`, **ask the user** for a one-line reason before
          committing and do not skip silently — a team on `audit` has
          explicitly opted into that cost.
-   - Append trailers to the commit message per the current mode's trailer
-     detail (see MODES.md). Example at `standard`:
+   - Append trailers to whichever message resulted above (yours or the
+     user's), per the current mode's field set (see MODES.md). Example at
+     `standard`:
      ```
-     AI-Authored: 82%
-     AI-Model: claude-sonnet-5
+     Ai-Codekeep-Ledger: ai=82;class=bugfix-of-ai-code;incident=false
      Change-Reason: fix null-deref reported in issue #412
-     Change-Class: bugfix-of-ai-code
      ```
-     If this commit is genuinely resolving a production incident (not just
-     a routine bugfix), add `Incident-Linked: true` — this feeds a
-     DORA-style Change-Failure-Rate-by-attribution number in reports (see
-     [docs/METRICS.md](../../docs/METRICS.md)) and should be used sparingly
-     and honestly, not on every bugfix.
+     Set `incident=true` only if this commit is genuinely resolving a
+     production incident, not for a routine bugfix — it feeds a DORA-style
+     Change-Failure-Rate-by-attribution number in reports (see
+     [docs/METRICS.md](../../docs/METRICS.md)) and is only meaningful if
+     used sparingly and honestly.
    - Run `node bin/ledger.mjs update --commit HEAD` (or the equivalent path
-     to the installed copy) after the commit to update
-     `.ai-provenance/ledger.json`.
+     to the installed copy) right after the commit. This is the step that
+     actually matters — it reads the trailer above, writes the real record
+     into `.ai-provenance/ledger.json`, and from that point on the trailer
+     is disposable; nothing downstream should ever need to re-read it from
+     the commit message.
 
 ## On merge
 
@@ -100,3 +116,15 @@ anything extra, just don't overwrite that data with a lower-confidence guess.
 If the user asks to change verbosity, update `.ai-provenance/config.json`
 via `node bin/ledger.mjs mode <level>` rather than hand-editing JSON, so the
 change itself gets recorded.
+
+## Commit message authorship
+
+`ask_for_commit_message` (default `false`) controls whether you draft the
+commit subject/body yourself or ask the user for it first. It exists
+because some people and teams have their own commit-message habits (their
+own shorthand, their own `wip:`/`chore:` conventions) and don't want an
+agent overriding that just because it's also the one adding the provenance
+trailer — the trailer is additive either way, so there's no reason
+authorship of the human-facing message has to default to the agent.
+Toggle it with `node bin/ledger.mjs ask-for-message <on|off>` (no argument
+prints the current setting) rather than hand-editing the config file.

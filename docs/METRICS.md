@@ -18,12 +18,12 @@
   `"self-attested"` (from this session's own commit trailers), or
   `"unknown"` (no attribution data available for a historical commit — never
   guessed from code style).
-- **`fix_count`** — number of commits against this file whose `Change-Class`
-  starts with `bugfix`.
-- **`revert_count`** — number of commits with `Change-Class: revert`.
+- **`fix_count`** — number of commits against this file whose trailer
+  `class` field starts with `bugfix`.
+- **`revert_count`** — number of commits with `class=revert`.
 - **`incident_count`** — number of commits explicitly marked
-  `Incident-Linked: true` (opt-in, separate from `fix_count`, which counts
-  any bugfix-classed commit whether or not it was tied to a real incident).
+  `incident=true` (opt-in, separate from `fix_count`, which counts any
+  bugfix-classed commit whether or not it was tied to a real incident).
 - **`risk_score`** — see below.
 
 ## Risk score (starting heuristic — tune per project)
@@ -67,10 +67,10 @@ alone.
   among them, so "2 files" becomes "2 files, oldest 30d untouched" — the
   actual DevEx feedback-loop-latency signal, not just a count.
 - **Incident rate by attribution** — of all AI-authored commits across the
-  project, what share were marked `Incident-Linked: true`, versus the same
-  for human-authored commits. Omitted from the report entirely until at
-  least one commit has ever been marked incident-linked, so it never shows
-  a misleading 0%/0% when the field simply isn't in use yet.
+  project, what share were marked `incident=true`, versus the same for
+  human-authored commits. Omitted from the report entirely until at least
+  one commit has ever been marked incident-linked, so it never shows a
+  misleading 0%/0% when the field simply isn't in use yet.
 
 ## Change-level
 

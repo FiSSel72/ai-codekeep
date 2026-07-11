@@ -5,7 +5,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
-const TRAILER_KEYS = ["AI-Authored", "AI-Model", "Change-Reason", "Change-Class", "Incident-Linked"];
+// Single compact trailer, named so it's unambiguous in a raw `git log` that
+// this is a write-only signal for ai-codekeep to ingest, not the record
+// itself — the authoritative, queryable data lives in .ai-provenance/ledger.json.
+const LEDGER_TRAILER = "Ai-Codekeep-Ledger";
+const REASON_TRAILER = "Change-Reason";
 const HOTSPOT_THRESHOLD = 0.3;
 
 function git(args, cwd) {
@@ -50,15 +54,27 @@ function paths(root) {
   };
 }
 
+// Parses the compact `Ai-Codekeep-Ledger: ai=82;class=bugfix;incident=false`
+// trailer into a flat field map, plus the separate free-text Change-Reason
+// line. Only these two trailer lines are ever written or read — everything
+// else about a commit's provenance belongs in ledger.json, not the message.
 function parseTrailers(message) {
-  const out = {};
+  const fields = {};
+  let reason = null;
   for (const line of message.split("\n")) {
     const match = line.match(/^([A-Za-z-]+):\s*(.+)$/);
-    if (match && TRAILER_KEYS.includes(match[1])) {
-      out[match[1]] = match[2].trim();
+    if (!match) continue;
+    if (match[1] === LEDGER_TRAILER) {
+      for (const part of match[2].split(";")) {
+        const eq = part.indexOf("=");
+        if (eq === -1) continue;
+        fields[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+      }
+    } else if (match[1] === REASON_TRAILER) {
+      reason = match[2].trim();
     }
   }
-  return out;
+  return { fields, reason };
 }
 
 function readNotes(sha, ref, root) {
@@ -162,15 +178,12 @@ function cmdUpdate(root, args) {
 
   for (const sha of shas) {
     const info = getCommitInfo(sha, root);
-    const trailers = parseTrailers(info.message);
+    const { fields, reason } = parseTrailers(info.message);
     const notes =
       readNotes(sha, "ai", root) || readNotes(sha, "whogitit", root);
-    const trailerShare = trailers["AI-Authored"]
-      ? parseFloat(trailers["AI-Authored"]) / 100
-      : null;
-    const reason = trailers["Change-Reason"] || null;
-    const changeClass = trailers["Change-Class"] || null;
-    const incidentLinked = trailers["Incident-Linked"] === "true";
+    const trailerShare = fields.ai != null ? parseFloat(fields.ai) / 100 : null;
+    const changeClass = fields.class || null;
+    const incidentLinked = fields.incident === "true";
 
     for (const f of info.files) {
       if (f.total === 0) continue;
@@ -191,9 +204,9 @@ function cmdUpdate(root, args) {
         entry.confidence = confidence;
         if (entry.last_touched_by === "ai") entry.last_ai_commit_at = info.timestamp;
       } else {
-        // No AI-Authored trailer and no notes data for this commit: no
-        // attribution evidence for it specifically, so it's treated as a
-        // plain human commit — never left inheriting whatever the file's
+        // No ai= field in the trailer and no notes data for this commit:
+        // no attribution evidence for it specifically, so it's treated as
+        // a plain human commit — never left inheriting whatever the file's
         // previous owner was, which would silently misattribute an
         // untracked human commit to AI.
         entry.last_touched_by = "human";
@@ -238,7 +251,7 @@ function cmdReport(root, args) {
   const weightedAi = files.reduce((s, f) => s + f.ai_share * f.total_lines_seen, 0);
   const projectAiShare = totalLines ? weightedAi / totalLines : 0;
   const hotspots = files.filter((f) => f.risk_score >= HOTSPOT_THRESHOLD);
-  const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.fix_count === 0 && f.history.every((h) => h.author === "ai"));
+  const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.history.every((h) => h.author === "ai"));
 
   // Feedback-loop latency: how long AI-authored code has sat since the
   // most recent AI commit touched it, in whole days. Only meaningful for
@@ -318,9 +331,9 @@ function cmdReport(root, args) {
 
 function cmdMode(root, args) {
   const { config } = paths(root);
+  const current = loadJSON(config, { mode: "off" });
   const level = args[0];
   if (!level) {
-    const current = loadJSON(config, { mode: "off" });
     console.log(`ai-codekeep: current mode is "${current.mode}".`);
     return;
   }
@@ -328,8 +341,24 @@ function cmdMode(root, args) {
     console.error(`ai-codekeep: unknown mode "${level}". Valid modes: ${MODES.join(", ")}`);
     process.exit(1);
   }
-  saveJSON(config, { mode: level, updated: new Date().toISOString() });
+  saveJSON(config, { ...current, mode: level, updated: new Date().toISOString() });
   console.log(`ai-codekeep: mode set to "${level}".`);
+}
+
+function cmdAskForMessage(root, args) {
+  const { config } = paths(root);
+  const current = loadJSON(config, { mode: "off" });
+  const value = args[0];
+  if (!value) {
+    console.log(`ai-codekeep: ask-for-message is "${current.ask_for_commit_message ? "on" : "off"}".`);
+    return;
+  }
+  if (value !== "on" && value !== "off") {
+    console.error("ai-codekeep: usage: ask-for-message <on|off>");
+    process.exit(1);
+  }
+  saveJSON(config, { ...current, ask_for_commit_message: value === "on", updated: new Date().toISOString() });
+  console.log(`ai-codekeep: ask-for-message set to "${value}".`);
 }
 
 function cmdStatus(root) {
@@ -337,6 +366,7 @@ function cmdStatus(root) {
   const cfg = loadJSON(config, { mode: "off" });
   const data = loadJSON(ledger, {});
   console.log(`mode: ${cfg.mode}`);
+  console.log(`ask-for-message: ${cfg.ask_for_commit_message ? "on" : "off"}`);
   console.log(`files tracked: ${Object.keys(data).length}`);
 }
 
@@ -355,13 +385,16 @@ function main() {
       return cmdReport(root, rest);
     case "mode":
       return cmdMode(root, rest);
+    case "ask-for-message":
+      return cmdAskForMessage(root, rest);
     case "status":
       return cmdStatus(root);
     default:
-      console.log("usage: ai-codekeep <update|report|mode|status> [options]");
+      console.log("usage: ai-codekeep <update|report|mode|ask-for-message|status> [options]");
       console.log("  update [--range A..B | --commit SHA]");
       console.log("  report [--json] [--top N]");
       console.log("  mode [off|minimal|standard|verbose|audit]");
+      console.log("  ask-for-message [on|off]");
       console.log("  status");
       process.exit(sub ? 1 : 0);
   }
