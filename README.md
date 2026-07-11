@@ -74,7 +74,7 @@ this data at the file/repo level, not per person.
 node bin/ledger.mjs status
 node bin/ledger.mjs mode <off|minimal|standard|verbose|audit>
 node bin/ledger.mjs ask-for-message <on|off>
-node bin/ledger.mjs update [--range A..B | --commit SHA]
+node bin/ledger.mjs update [--range A..B | --commit SHA | --rebuild]
 node bin/ledger.mjs report [--json] [--top N]
 ```
 

@@ -1,9 +1,28 @@
 # Data model
 
-Three files live under `.ai-codekeep/` at the repo root. All are plain
-JSON, diffable, and safe to commit — whether you commit them or
-`.gitignore` them is a team choice (see [SECURITY.md](../SECURITY.md) if
-`reason` text might ever contain sensitive detail).
+**The source of truth is the commit history itself** — the
+`Ai-Codekeep-Ledger` trailers (and git-ai/whogitit notes, where present)
+that travel with every commit. Commits merge, rebase, push, and clone
+because git already knows how to do that; nothing ai-codekeep stores can
+get out of sync with them, because everything ai-codekeep stores is
+*derived from* them.
+
+Three files live under `.ai-codekeep/` at the repo root, split by role:
+
+- **`config.json` — committed.** The team's shared settings (mode,
+  ask-for-message). The only file meant to be pushed.
+- **`ledger.json` and `state.json` — local caches, never committed.**
+  Deterministically rebuilt from commit history: same history in, same
+  ledger out, so two clones can't disagree and there is nothing to
+  merge-conflict. ai-codekeep writes a `.ai-codekeep/.gitignore` covering
+  both the first time it runs, so this is enforced automatically. If a
+  cache ever seems wrong (heavy rebases, stats accumulated from abandoned
+  branches), `ai-codekeep update --rebuild` throws it away and re-derives
+  from the current branch's history.
+
+See [SECURITY.md](../SECURITY.md) if `reason` text might ever contain
+sensitive detail — reasons live in commit messages, so they go wherever
+your commits go.
 
 ## `.ai-codekeep/config.json`
 
@@ -77,14 +96,15 @@ constantly-stale precomputed value:
 ## Commit trailer: Ai-Codekeep-Ledger
 
 This is the *only* place ai-codekeep writes into a commit message, and it's
-a write-only signal, not a record — the moment `bin/ledger.mjs update` reads
-it, the data it describes lives in `ledger.json` above, and the trailer is
-disposable. Never treat the commit message as the source of truth for
-"what does ai-codekeep think about this file"; treat the ledger as that.
-This is deliberate: a growing block of provenance trailer lines is exactly
-the kind of commit-message noise that disrupts teams with clean-history or
-squash-merge conventions, so the trailer stays capped at two lines,
-regardless of mode.
+the durable record: it merges, pushes, and clones with the commit it
+belongs to, which is exactly why the derived caches above can be local and
+disposable. Query the ledger (that's what it's for — nobody should be
+grepping commit messages for stats), but understand that the trailer is
+what actually persists and travels; the ledger can always be rebuilt from
+it. And because the trailer lives in commit messages, it stays deliberately
+tiny: a growing block of provenance trailer lines is exactly the kind of
+commit-message noise that disrupts teams with clean-history or squash-merge
+conventions, so it's capped at two lines, regardless of mode.
 
 Two trailer lines, at most:
 

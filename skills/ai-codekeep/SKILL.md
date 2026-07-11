@@ -12,13 +12,13 @@ with the most reverts this month."
 
 ## Principles
 
-1. **The ledger is the record; the trailer is just the doorbell.** A commit
-   gets one compact `Ai-Codekeep-Ledger:` trailer plus a `Change-Reason:`
-   line — nothing else. That trailer is a write-only signal for
-   `bin/ledger.mjs update` to ingest immediately after the commit; once
-   ingested, **`.ai-codekeep/ledger.json` is the authoritative, queryable
-   record** — don't point anyone at the commit message to answer "what does
-   this tool think about this file," point them at the ledger. Never scatter
+1. **Commits are the log; the ledger is a local index built from them.** A
+   commit gets one compact `Ai-Codekeep-Ledger:` trailer plus a
+   `Change-Reason:` line — nothing else. Those trailers are the durable
+   record: they merge, push, and clone with the commits they belong to.
+   `.ai-codekeep/ledger.json` is the queryable view derived from them —
+   answer questions from the ledger, but never commit it (it's a local
+   cache, auto-gitignored; only `config.json` is shared). Never scatter
    "written by AI" comments through source files unless the active mode is
    `verbose` or `audit` (see [docs/MODES.md](../../docs/MODES.md)) — inline
    provenance comments rot and clutter diffs faster than they help.
@@ -79,11 +79,10 @@ with the most reverts this month."
      [docs/METRICS.md](../../docs/METRICS.md)) and is only meaningful if
      used sparingly and honestly.
    - Run `node bin/ledger.mjs update --commit HEAD` (or the equivalent path
-     to the installed copy) right after the commit. This is the step that
-     actually matters — it reads the trailer above, writes the real record
-     into `.ai-codekeep/ledger.json`, and from that point on the trailer
-     is disposable; nothing downstream should ever need to re-read it from
-     the commit message.
+     to the installed copy) right after the commit. This ingests the trailer
+     into the local `.ai-codekeep/ledger.json` cache so reports stay
+     current. It's safe to run redundantly — updates are idempotent, so a
+     post-commit hook firing alongside you costs nothing.
 
 ## On merge
 

@@ -54,6 +54,21 @@ function paths(root) {
   };
 }
 
+// ledger.json and state.json are derived local caches — deterministically
+// rebuildable from commit history, so committing them would only create
+// merge conflicts between clones that ran `update` at different times.
+// config.json (and this .gitignore) stay tracked so the team shares them.
+function ensureLocalIgnores(dir) {
+  const ignorePath = path.join(dir, ".gitignore");
+  if (existsSync(ignorePath)) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    ignorePath,
+    "# Derived local caches — rebuilt from commit history, never commit these.\nledger.json\nstate.json\n",
+    "utf8"
+  );
+}
+
 // Parses the compact `Ai-Codekeep-Ledger: ai=82;class=bugfix;incident=false`
 // trailer into a flat field map, plus the separate free-text Change-Reason
 // line. Only these two trailer lines are ever written or read — everything
@@ -179,10 +194,14 @@ function updateEntryRiskScore(entry) {
 }
 
 function cmdUpdate(root, args) {
-  const { ledger, config, state: statePath } = paths(root);
+  const { dir, ledger, config, state: statePath } = paths(root);
   const rangeArg = flag(args, "--range");
   const commitArg = flag(args, "--commit");
-  const state = loadJSON(statePath, {});
+  // --rebuild discards the local cache and re-derives everything from the
+  // current branch's history — the escape hatch after heavy rebases or when
+  // stats from since-abandoned branches have accumulated in the cache.
+  const rebuild = args.includes("--rebuild");
+  const state = rebuild ? {} : loadJSON(statePath, {});
   // Every commit ever ingested, so update is idempotent no matter how it's
   // triggered — the post-commit hook and an agent both running
   // `update --commit HEAD` on the same commit must not double-count it.
@@ -198,7 +217,7 @@ function cmdUpdate(root, args) {
     );
     return;
   }
-  const data = loadJSON(ledger, {});
+  const data = rebuild ? {} : loadJSON(ledger, {});
 
   for (const sha of shas) {
     const info = getCommitInfo(sha, root);
@@ -211,6 +230,10 @@ function cmdUpdate(root, args) {
 
     for (const f of info.files) {
       if (f.total === 0) continue;
+      // Never track ai-codekeep's own files — the tool measuring its own
+      // config would put meta-noise in every report and make ledgers
+      // diverge between clones based on when the enable-commit landed.
+      if (f.path === ".ai-codekeep" || f.path.startsWith(".ai-codekeep/")) continue;
       const entry = data[f.path] || emptyEntry();
 
       const noteShare = notesFileShare(notes, f.path);
@@ -257,6 +280,7 @@ function cmdUpdate(root, args) {
     processed.add(sha);
   }
 
+  ensureLocalIgnores(dir);
   saveJSON(ledger, data);
   if (!existsSync(config)) saveJSON(config, { mode: "standard" });
   // Only a bare update (a full catch-up to HEAD) may advance last_processed.
@@ -367,7 +391,7 @@ function cmdReport(root, args) {
 }
 
 function cmdMode(root, args) {
-  const { config } = paths(root);
+  const { dir, config } = paths(root);
   const current = loadJSON(config, { mode: "off" });
   const level = args[0];
   if (!level) {
@@ -378,6 +402,7 @@ function cmdMode(root, args) {
     console.error(`ai-codekeep: unknown mode "${level}". Valid modes: ${MODES.join(", ")}`);
     process.exit(1);
   }
+  ensureLocalIgnores(dir);
   saveJSON(config, { ...current, mode: level, updated: new Date().toISOString() });
   console.log(`ai-codekeep: mode set to "${level}".`);
 }
@@ -428,7 +453,7 @@ function main() {
       return cmdStatus(root);
     default:
       console.log("usage: ai-codekeep <update|report|mode|ask-for-message|status> [options]");
-      console.log("  update [--range A..B | --commit SHA]");
+      console.log("  update [--range A..B | --commit SHA | --rebuild]");
       console.log("  report [--json] [--top N]");
       console.log("  mode [off|minimal|standard|verbose|audit]");
       console.log("  ask-for-message [on|off]");

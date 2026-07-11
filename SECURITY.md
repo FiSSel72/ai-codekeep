@@ -1,9 +1,10 @@
 # Security & privacy
 
 - **No telemetry, no network calls, no accounts.** Everything ai-codekeep
-  does is a local `git` invocation and a local JSON file write. Nothing
-  leaves the machine unless you commit `.ai-codekeep/` and push it, which
-  is your repo's normal git remote doing what it always does.
+  does is a local `git` invocation and a local JSON file write. What leaves
+  the machine is what git pushes: your commits (which carry the trailers)
+  and `.ai-codekeep/config.json`. The derived caches (`ledger.json`,
+  `state.json`) are auto-gitignored and never leave your machine.
 - **`.ai-codekeep/ledger.json` is a plain-text file.** `Change-Reason`
   trailers and ledger `history[].reason` entries are free text supplied by a
   human or inferred from an issue/PR title. Treat them like any other commit
