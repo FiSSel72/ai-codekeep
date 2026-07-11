@@ -1,11 +1,11 @@
 # Data model
 
-Three files live under `.ai-provenance/` at the repo root. All are plain
+Three files live under `.ai-codekeep/` at the repo root. All are plain
 JSON, diffable, and safe to commit — whether you commit them or
 `.gitignore` them is a team choice (see [SECURITY.md](../SECURITY.md) if
 `reason` text might ever contain sensitive detail).
 
-## `.ai-provenance/config.json`
+## `.ai-codekeep/config.json`
 
 ```json
 {
@@ -20,7 +20,7 @@ drafts the commit subject/body itself, or asks the user for it first and
 uses it verbatim before appending the trailer — see
 [SKILL.md](../skills/ai-codekeep/SKILL.md#commit-message-authorship).
 
-## `.ai-provenance/state.json`
+## `.ai-codekeep/state.json`
 
 ```json
 { "last_processed": "369add62ba9fd676e0d21c8317cfe7ce949e69b6" }
@@ -30,7 +30,7 @@ Tracks the last commit `ai-codekeep update` has seen, so a bare `update`
 (no `--range`/`--commit`) resumes from there — or backfills the entire
 history on the very first run, when no state exists yet.
 
-## `.ai-provenance/ledger.json`
+## `.ai-codekeep/ledger.json`
 
 One entry per file path, keyed by path relative to repo root.
 `last_ai_commit_at` is a Unix timestamp (seconds) taken from the commit's

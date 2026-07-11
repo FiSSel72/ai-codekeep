@@ -39,7 +39,7 @@ the exact field grammar.
   follows the DevEx framework's warning against taxing flow for the sake of
   a metric.
 - The trailer never grows past two lines, even at `audit`. It exists only
-  to get data into `.ai-provenance/ledger.json` — a commit message with a
+  to get data into `.ai-codekeep/ledger.json` — a commit message with a
   wall of provenance trailers is exactly the squash-merge/clean-history
   disruption this system is supposed to avoid causing in adopting teams.
   If you want richer detail than `audit`'s two lines give you, that detail

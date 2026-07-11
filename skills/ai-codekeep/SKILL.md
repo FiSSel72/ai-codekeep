@@ -1,6 +1,6 @@
 ---
 name: ai-codekeep
-description: Tracks the share of AI- vs human-written code per file and links it to downstream bugs, reverts, and rework so AI-heavy hotspots surface as a quality signal. Maintains a git-native ledger (commit trailers + .ai-provenance/ledger.json) instead of inline comments. Use whenever committing in a repo that has adopted ai-codekeep, when asked to report AI code share or risk hotspots, when merging a branch, or when asked to change tracking verbosity.
+description: Tracks the share of AI- vs human-written code per file and links it to downstream bugs, reverts, and rework so AI-heavy hotspots surface as a quality signal. Maintains a git-native ledger (commit trailers + .ai-codekeep/ledger.json) instead of inline comments. Use whenever committing in a repo that has adopted ai-codekeep, when asked to report AI code share or risk hotspots, when merging a branch, or when asked to change tracking verbosity.
 ---
 
 # ai-codekeep
@@ -16,7 +16,7 @@ with the most reverts this month."
    gets one compact `Ai-Codekeep-Ledger:` trailer plus a `Change-Reason:`
    line — nothing else. That trailer is a write-only signal for
    `bin/ledger.mjs update` to ingest immediately after the commit; once
-   ingested, **`.ai-provenance/ledger.json` is the authoritative, queryable
+   ingested, **`.ai-codekeep/ledger.json` is the authoritative, queryable
    record** — don't point anyone at the commit message to answer "what does
    this tool think about this file," point them at the ledger. Never scatter
    "written by AI" comments through source files unless the active mode is
@@ -37,7 +37,7 @@ with the most reverts this month."
 ## Before committing
 
 1. Determine the current mode and message-authorship setting: read
-   `.ai-provenance/config.json` (`mode` and `ask_for_commit_message`
+   `.ai-codekeep/config.json` (`mode` and `ask_for_commit_message`
    fields). If the file doesn't exist, treat the repo as `off` and do
    nothing below — do not create ai-codekeep files in a repo that hasn't
    opted in.
@@ -81,7 +81,7 @@ with the most reverts this month."
    - Run `node bin/ledger.mjs update --commit HEAD` (or the equivalent path
      to the installed copy) right after the commit. This is the step that
      actually matters — it reads the trailer above, writes the real record
-     into `.ai-provenance/ledger.json`, and from that point on the trailer
+     into `.ai-codekeep/ledger.json`, and from that point on the trailer
      is disposable; nothing downstream should ever need to re-read it from
      the commit message.
 
@@ -113,7 +113,7 @@ anything extra, just don't overwrite that data with a lower-confidence guess.
 
 ## Mode changes
 
-If the user asks to change verbosity, update `.ai-provenance/config.json`
+If the user asks to change verbosity, update `.ai-codekeep/config.json`
 via `node bin/ledger.mjs mode <level>` rather than hand-editing JSON, so the
 change itself gets recorded.
 

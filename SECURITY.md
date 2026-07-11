@@ -2,9 +2,9 @@
 
 - **No telemetry, no network calls, no accounts.** Everything ai-codekeep
   does is a local `git` invocation and a local JSON file write. Nothing
-  leaves the machine unless you commit `.ai-provenance/` and push it, which
+  leaves the machine unless you commit `.ai-codekeep/` and push it, which
   is your repo's normal git remote doing what it always does.
-- **`.ai-provenance/ledger.json` is a plain-text file.** `Change-Reason`
+- **`.ai-codekeep/ledger.json` is a plain-text file.** `Change-Reason`
   trailers and ledger `history[].reason` entries are free text supplied by a
   human or inferred from an issue/PR title. Treat them like any other commit
   message: don't put secrets, tokens, or credentials in a change reason. If
@@ -14,7 +14,7 @@
 - **Reading git-ai / whogitit notes is read-only.** `bin/ledger.mjs` never
   writes to `refs/notes/ai` or `refs/notes/whogitit`; it only reads them if
   present, so it can't corrupt data those tools own.
-- **Opt-in by design.** A repo with no `.ai-provenance/config.json` is
+- **Opt-in by design.** A repo with no `.ai-codekeep/config.json` is
   treated as `off` — no files are created, no commit trailers are added,
   until someone explicitly runs `ai-codekeep mode <level>`.
 - **Not an individual performance signal.** The ledger tracks files, not

@@ -7,7 +7,7 @@ import path from "node:path";
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
 // Single compact trailer, named so it's unambiguous in a raw `git log` that
 // this is a write-only signal for ai-codekeep to ingest, not the record
-// itself — the authoritative, queryable data lives in .ai-provenance/ledger.json.
+// itself — the authoritative, queryable data lives in .ai-codekeep/ledger.json.
 const LEDGER_TRAILER = "Ai-Codekeep-Ledger";
 const REASON_TRAILER = "Change-Reason";
 const HOTSPOT_THRESHOLD = 0.3;
@@ -45,7 +45,7 @@ function saveJSON(file, obj) {
 }
 
 function paths(root) {
-  const dir = path.join(root, ".ai-provenance");
+  const dir = path.join(root, ".ai-codekeep");
   return {
     dir,
     ledger: path.join(dir, "ledger.json"),

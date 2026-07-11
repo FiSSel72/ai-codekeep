@@ -42,7 +42,7 @@ Then, from inside the repo you want tracked:
 node .claude/ai-codekeep/bin/ledger.mjs mode standard
 ```
 
-A repo with no `.ai-provenance/config.json` is treated as `off` — nothing
+A repo with no `.ai-codekeep/config.json` is treated as `off` — nothing
 happens until you turn it on.
 
 ## Modes
