@@ -6,18 +6,22 @@ tell you "62% of this repo is AI-written." ai-codekeep exists to tell you
 Code, or anything else with a skills/instructions mechanism) manage that
 tracking itself, at a verbosity level you choose.
 
-## Why not just use git-ai or whogitit?
+## Why ai-codekeep
 
-Those are good tools and ai-codekeep reads their notes if present rather
-than duplicating them. The difference:
+Most attribution tracking stops at "who wrote this line." ai-codekeep goes
+a step further and asks whether that line held up:
 
-| | git-ai / whogitit | ai-codekeep |
-|---|---|---|
-| Mechanism | Git extension + hooks, line-level notes | Skill + plain-Node CLI, no binary to install |
-| What it tracks | Who wrote each line | Who wrote it **and** whether it later needed a fix |
-| Output | Attribution reports, cost/token breakdowns | Risk-sorted hotspot list: AI share × churn × fix rate |
-| Comments in code | N/A | Opt-in only, at `verbose`+ — off by default |
-| Change reasons | Not tracked | Captured or explicitly asked for, every commit |
+- **Outcome-aware, not just attribution-aware** — links AI authorship to
+  the fixes, reverts, and incidents it caused downstream, and reports a
+  risk-sorted hotspot list (`ai_share × churn × fix_rate`), not a raw
+  percentage.
+- **Zero install** — a skill plus a plain Node CLI. No git extension,
+  background daemon, or binary to set up.
+- **Quiet by default** — commit trailers stay capped at two lines, and
+  inline code comments are opt-in only, at `verbose`+ — nothing scattered
+  through your source by default.
+- **Reasons, not just numbers** — every commit either captures a change
+  reason or explicitly asks for one, depending on mode.
 
 If you already run git-ai or whogitit, ai-codekeep layers on top of them —
 see [docs/DATA-MODEL.md](docs/DATA-MODEL.md#interop-with-git-ai--whogitit).
