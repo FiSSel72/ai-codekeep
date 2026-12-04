@@ -26,6 +26,8 @@ later.
   Code plugins.
 - `.claude-plugin/`: the Claude Code plugin and marketplace files.
 - `docs/AGENT-SUPPORT.md`: which agents are supported and how.
+- `action.yml`: the GitHub Action that posts a summary on pull requests.
+  `.github/workflows/pr-summary.yml` runs it on this repo's own pull requests.
 - `tests/cli.test.mjs`: end-to-end tests (`npm test`). CI runs them on Linux,
   macOS, and Windows.
 - `CHANGELOG.md`: release notes. Add an entry for every change users will

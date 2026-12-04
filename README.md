@@ -155,6 +155,38 @@ involvement in three ways, from most to least precise:
    Autocomplete that leaves no trace in git can't be attributed by any tool,
    including this one.
 
+## Pull request summaries
+
+This repository is also a GitHub Action. Add it to a workflow and every pull
+request gets a comment saying what its commits did: the AI share of the
+changes, fixes to AI-written code, and any file that became or got worse as a
+hotspot. The comment is updated in place on each push instead of piling up.
+
+```yaml
+# .github/workflows/ai-codekeep.yml
+name: ai-codekeep
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the ledger is built from the full history
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: FiSSel72/ai-codekeep@master
+```
+
+It does nothing in a repository that hasn't enabled tracking. Set
+`comment: "false"` to only write the summary to the job's summary page.
+Pull requests from forks get a read-only token, so they get the job summary
+but no comment.
+
 ## Standards it works with
 
 - **[Agent Skills](https://agentskills.io):** the skill folder follows the

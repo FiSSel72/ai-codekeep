@@ -1,0 +1,71 @@
+name: ai-codekeep PR summary
+description: Comments on a pull request with what its commits did to AI code share, fixes, and hotspots.
+author: FiSSel72
+branding:
+  icon: git-pull-request
+  color: purple
+
+inputs:
+  base:
+    description: The branch the pull request merges into.
+    default: ${{ github.base_ref }}
+  comment:
+    description: Post the summary as a pull request comment. With "false" it only goes to the job summary.
+    default: "true"
+  token:
+    description: Token used to post the comment. Needs pull-requests write permission.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Summarize the pull request
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        COMMENT: ${{ inputs.comment }}
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        cli() { node "$GITHUB_ACTION_PATH/skills/ai-codekeep/scripts/ledger.mjs" "$@"; }
+
+        # Tracking is opt-in, so a repo that hasn't enabled it gets nothing.
+        if [ ! -f .ai-codekeep/config.json ]; then
+          echo "ai-codekeep isn't enabled in this repository, so there's nothing to report."
+          exit 0
+        fi
+        if [ -z "$BASE" ]; then
+          echo "No base branch: run this on pull_request events, or set the base input." >&2
+          exit 1
+        fi
+
+        # Attest notes aren't part of a normal checkout.
+        git fetch --quiet origin "+refs/notes/ai-codekeep:refs/notes/ai-codekeep" || true
+        git fetch --quiet origin "$BASE" || true
+
+        cli update --quiet
+        body="$RUNNER_TEMP/ai-codekeep-summary.md"
+        {
+          echo "<!-- ai-codekeep -->"
+          echo "### ai-codekeep"
+          echo
+          echo '```'
+          cli report --range "origin/$BASE..HEAD"
+          echo '```'
+        } > "$body"
+        cat "$body" >> "$GITHUB_STEP_SUMMARY"
+
+        if [ "$COMMENT" != "true" ] || [ -z "$PR" ]; then
+          exit 0
+        fi
+        # Update our own earlier comment instead of adding a new one on every
+        # push. The hidden marker identifies it, so other bots' comments are
+        # never touched.
+        existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+          --jq '.[] | select(.body | startswith("<!-- ai-codekeep -->")) | .id' | head -n 1)
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F "body=@$body" > /dev/null
+        else
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+        fi

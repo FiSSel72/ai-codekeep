@@ -918,7 +918,7 @@ function reportRange(root, data, range, asJson) {
   console.log(`AI share of changes in range: ${(summary.ai_share_of_changes * 100).toFixed(1)}%`);
   console.log(`Fixes in range: ${summary.fixes} (of AI-authored code: ${summary.fixes_of_ai_code})`);
   const show = (label, list) => {
-    console.log(`${label}: ${list.length ? "" : "none"}`);
+    console.log(list.length ? `${label}:` : `${label}: none`);
     for (const h of list) console.log(`  ${h.file}  (risk went from ${h.before.toFixed(2)} to ${h.after.toFixed(2)})`);
   };
   show("New hotspots", newHotspots);

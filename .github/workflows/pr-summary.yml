@@ -1,0 +1,23 @@
+name: PR summary
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the ledger is built from the full history
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # This repository's own copy of the action. Other repos use
+      # FiSSel72/ai-codekeep@master here instead.
+      - uses: ./

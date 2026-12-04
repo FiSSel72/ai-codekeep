@@ -14,6 +14,10 @@ include breaking changes.
   fail), and a fetch setting that brings the remote's notes in on every fetch.
   No more separate `notes push` and `notes pull` steps.
 - `update` notices changed notes and re-reads only the commits they belong to.
+- A GitHub Action (`uses: FiSSel72/ai-codekeep@master`) that comments on
+  each pull request with what its commits did: AI share of the changes, fixes
+  to AI-written code, and new or worse hotspots. It updates its own comment
+  on each push and does nothing in repos that haven't enabled tracking.
 - `ignore [list|add|remove|reset]`: glob patterns for files left out of risk
   ranking. Lockfiles, LICENSE, minified and source map files, and snapshots
   are left out by default.
