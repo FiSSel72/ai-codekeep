@@ -1,55 +1,49 @@
-# Verbosity modes
+# Modes
 
-ai-codekeep is silent by default in any repo that hasn't opted in — no mode
-file means `off`. Set the mode with the skill's CLI: `mode <level>` (see the
-"The CLI" section of [SKILL.md](../SKILL.md)).
+ai-codekeep does nothing in a repo until someone turns it on. Without a config
+file, the mode is `off`. Set the mode with the skill's CLI, `mode <level>` (see
+"The CLI" in [SKILL.md](../SKILL.md)).
 
-Every mode uses at most two trailer lines, ever: the compact
-`Ai-Codekeep-Ledger:` field-value trailer, and a plain-text `Change-Reason:`
-line. What escalates across modes is which *fields* go into that one
-trailer value — never a growing wall of separate lines. See
-[DATA-MODEL.md](DATA-MODEL.md#commit-trailer-ai-codekeep-ledger) for
-the exact field grammar.
+In every mode, a commit gets at most two trailer lines: the compact
+`Ai-Codekeep-Ledger:` line and a plain-text `Change-Reason:` line. Higher modes
+add *fields* to that one line. They never add more lines. The exact format is
+in [DATA-MODEL.md](DATA-MODEL.md#commit-trailer-ai-codekeep-ledger).
 
-Modes change what the *agent* writes and does. The CLI derives the ledger
-the same way in every mode except `off`, where it records nothing at all —
-so a richer mode means richer trailers to derive from, not a different
-ledger format.
+Modes change what the agent writes and does. The CLI builds the ledger the same
+way in every mode except `off`, where it records nothing at all. A higher mode
+means more detail in the trailers, not a different kind of ledger.
 
-| Mode | Commit trailer | Inline code comments | Merge summary | Blocks on missing reason / new hotspot? |
+| Mode | Commit trailer | Comments in code | Merge summary | Stops to ask about a missing reason or a new hotspot? |
 |---|---|---|---|---|
-| `off` | none — and the CLI records nothing, even if a hook is installed | none | none | no |
-| `minimal` | `Ai-Codekeep-Ledger: ai=N` only, no `Change-Reason` line | never | none | no |
-| `standard` (default once enabled) | `Ai-Codekeep-Ledger: ai=N;class=...;incident=...` + `Change-Reason:` | never | one-paragraph AI-share delta, informational | no — falls back to `Change-Reason: unspecified` |
-| `verbose` | same fields as `standard` | provenance comment on newly AI-written blocks only, never on edits to existing human code | full hotspot list, informational | no — same fallback as `standard` |
-| `audit` | same fields plus `model=...;session=...` | on all touched blocks | full report, blocking | yes — asks the user before committing/merging |
+| `off` | None. The CLI records nothing, even if a hook is installed. | None | None | No |
+| `minimal` | `Ai-Codekeep-Ledger: ai=N` only, with no `Change-Reason` line | Never | None | No |
+| `standard` (the default once enabled) | `Ai-Codekeep-Ledger: ai=N;class=...;incident=...` plus `Change-Reason:` | Never | A short paragraph on the AI share, for information only | No. It writes `Change-Reason: unspecified` instead. |
+| `verbose` | Same fields as `standard` | A note on newly AI-written blocks only, never on edits to existing human code | The full list of hotspots, for information only | No, same as `standard` |
+| `audit` | Same fields, plus `model=...;session=...` | On every block it touches | The full report, and it blocks the merge | Yes. It asks you before committing or merging. |
 
-Inference from other tools' disclosures (`infer on`) is a separate,
-independent setting — see
+Inference from other tools' disclosures (`infer on`) is a separate setting and
+works in any mode. See
 [DATA-MODEL.md](DATA-MODEL.md#inference-from-other-tools-ai-disclosures).
 
-## Design intent
+## Why it works this way
 
-- Escalating a mode should only ever *add* detail, never change the meaning
-  of an existing field, so old ledger entries stay valid after a mode change.
-- Inline code comments are opt-in and start disabled even at `standard`
-  because they're the part of this system most likely to rot — a comment
-  saying "AI wrote this" next to a line a human has since rewritten twice is
-  actively misleading. The commit trailers are the source of truth;
-  comments are a convenience surfaced only when a team has explicitly asked
-  for one.
-- `off` must be fully inert: no files created, no trailers added, no
-  prompting. A repo that hasn't run `ai-codekeep mode <level>` at least once
-  should be indistinguishable from a repo that never installed the skill.
-- Only `audit` ever blocks a commit or merge. Interrupting the developer to
-  ask for a reason, or halting a merge over a hotspot, is a real flow/
-  cognitive-load cost — reserving it for the one mode a team explicitly
-  chose for that tradeoff, rather than defaulting to it at `standard`,
-  follows the DevEx framework's warning against taxing flow for the sake of
-  a metric.
-- The trailer never grows past two lines, even at `audit`. It's the
-  durable record, but it lives in other people's commit messages — a wall
-  of provenance trailers is exactly the squash-merge/clean-history
-  disruption this system is supposed to avoid causing in adopting teams.
-  Escalating detail goes into more *fields* on the one trailer line, never
-  into more lines.
+- Moving up a mode only adds detail. It never changes what an existing field
+  means, so older ledger entries stay valid after you switch modes.
+- Comments in code are off even in `standard`, because they're the part most
+  likely to go stale. A comment saying "AI wrote this" next to a line that a
+  person has rewritten twice since is worse than no comment. The commit
+  trailers are the real record, and comments are an extra for teams that ask
+  for them.
+- `off` must do nothing: no files, no trailers, no questions. A repo that has
+  never run `ai-codekeep mode <level>` should look exactly like one that never
+  installed the skill.
+- Only `audit` ever stops a commit or merge. Interrupting someone to ask for a
+  reason, or holding up a merge over a hotspot, costs focus and time. That
+  cost is kept to the one mode a team picks on purpose, instead of being the
+  default in `standard`. This follows the DevEx framework's advice not to slow
+  people down for the sake of a metric.
+- The trailer never grows past two lines, even in `audit`. It's the lasting
+  record, but it lives in your team's commit messages, and a wall of trailers
+  is exactly the kind of clutter that bothers teams who squash-merge or care
+  about clean history. More detail means more fields on the same line, never
+  more lines.

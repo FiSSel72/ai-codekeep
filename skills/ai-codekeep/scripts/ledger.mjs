@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ai-codekeep ledger engine — no runtime dependencies beyond Node + git.
+// ai-codekeep ledger engine. No runtime dependencies beyond Node and git.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,9 +56,9 @@ function paths(root) {
   };
 }
 
-// ledger.json and state.json are derived local caches — deterministically
-// rebuildable from commit history, so committing them would only create
-// merge conflicts between clones that ran `update` at different times.
+// ledger.json and state.json are local caches that can always be rebuilt
+// from commit history. Committing them would only cause merge conflicts
+// between clones that ran `update` at different times.
 // config.json (and this .gitignore) stay tracked so the team shares them.
 function ensureLocalIgnores(dir) {
   const ignorePath = path.join(dir, ".gitignore");
@@ -66,7 +66,7 @@ function ensureLocalIgnores(dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     ignorePath,
-    "# Derived local caches — rebuilt from commit history, never commit these.\nledger.json\nstate.json\n",
+    "# Local caches, rebuilt from commit history. Never commit these.\nledger.json\nstate.json\n",
     "utf8"
   );
 }
@@ -121,7 +121,7 @@ function identityMatchers(cfg) {
     const file = new URL("../assets/ai-identities.json", import.meta.url);
     base = JSON.parse(readFileSync(file, "utf8")).identities.map((i) => i.pattern);
   } catch {
-    console.error("ai-codekeep: could not read assets/ai-identities.json — using only custom patterns.");
+    console.error("ai-codekeep: could not read assets/ai-identities.json, so only custom patterns are used.");
   }
   const matchers = [];
   for (const pattern of [...base, ...(cfg.extra_ai_identities || [])]) {
@@ -156,7 +156,7 @@ function inferAttribution(info, trailers, matchers) {
 const INFERRED_SOURCES = new Set(["agent-author", "assisted-by", "co-authored-by"]);
 
 // ai= must be a number from 0 to 100. Anything else is ignored with a
-// warning — a single NaN would otherwise poison a file's rolling share forever.
+// warning, because a single NaN would otherwise break a file's share forever.
 function parseShare(value, sha) {
   if (value == null) return null;
   const n = Number(String(value).replace(/%$/, ""));
@@ -205,8 +205,8 @@ function readNotes(sha, ref, root) {
 }
 
 // Best-effort interop: git-ai / whogitit both publish per-line stats under
-// their own notes refs. We don't assume a fixed schema — if a note exposes
-// an aiShare-like field for a file, prefer it over our own trailer heuristic.
+// their own notes refs. We don't assume a fixed schema: if a note has an
+// aiShare-like field for a file, we prefer it over our own trailer value.
 function notesFileShare(notes, filePath) {
   if (!notes || typeof notes !== "object") return null;
   const candidates = [notes.files, notes.attribution, notes.lines];
@@ -279,12 +279,12 @@ function commitList(root, range, commit, state) {
       );
       return out ? out.split("\n") : [];
     } catch {
-      // The commit we resumed from no longer exists — a rebase, amend, or
-      // squash rewrote it away. Rescanning the full history is safe because
+      // The commit we resumed from no longer exists, because a rebase,
+      // amend, or squash rewrote it. Rescanning the full history is safe because
       // cmdUpdate dedups against the processed set, so surviving commits
       // won't be double-counted.
       console.error(
-        "ai-codekeep: previously-processed commit not found (history may have been rewritten) — rescanning full history."
+        "ai-codekeep: the last processed commit is gone (history may have been rewritten). Rescanning the full history."
       );
     }
   }
@@ -304,8 +304,8 @@ const CONFIDENCE_BY_SOURCE = {
 };
 
 // Every per-file number is a pure function of the file's history entries,
-// recomputed from scratch after each update. That makes the ledger identical
-// no matter what order commits were ingested in — a hook processing today's
+// recomputed from scratch after each update. That makes the ledger the same
+// no matter what order commits were processed in. A hook recording today's
 // commit before a backfill, or a merge bringing in older commits, gives the
 // same result as `update --rebuild`.
 function recomputeEntry(history) {
@@ -345,32 +345,32 @@ function cmdUpdate(root, args) {
   const { dir, ledger, config, state: statePath } = paths(root);
   const rangeArg = flag(args, "--range");
   const commitArg = flag(args, "--commit");
-  // --rebuild discards the local cache and re-derives everything from the
-  // current branch's history — the escape hatch after heavy rebases or when
-  // stats from since-abandoned branches have accumulated in the cache.
+  // --rebuild throws away the local cache and rebuilds it from the current
+  // branch's history. It's the way out after heavy rebasing, or when data
+  // from abandoned branches has piled up in the cache.
   const rebuild = args.includes("--rebuild");
-  // Opt-in and `off` are promises: a repo that never enabled tracking, or
-  // turned it off, gets no files and no recorded data — even if a hook from
-  // an earlier install is still firing. Exit 0 so hooks stay quiet.
+  // Opt-in and `off` are promises. A repo that never enabled tracking, or
+  // turned it off, gets no files and no recorded data, even if a hook from an
+  // earlier install is still running. Exit 0 so hooks stay quiet.
   const cfg = loadJSON(config, null);
   if (!cfg) {
-    console.log('ai-codekeep: tracking is not enabled in this repo — run "mode standard" to enable it.');
+    console.log('ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" to turn it on.');
     return;
   }
   if (cfg.mode === "off") {
-    console.log("ai-codekeep: mode is off — nothing recorded.");
+    console.log("ai-codekeep: mode is off, so nothing was recorded.");
     return;
   }
   const saved = loadJSON(statePath, {});
   // A cache written by an older version has a different layout: rebuild it.
   const fresh = rebuild || saved.schema !== CACHE_SCHEMA;
   const state = fresh ? {} : saved;
-  // Every commit ever ingested, so update is idempotent no matter how it's
-  // triggered — the post-commit hook and an agent both running
-  // `update --commit HEAD` on the same commit must not double-count it.
+  // Every commit ever processed, so running update twice is harmless. The
+  // post-commit hook and an agent may both run `update --commit HEAD` on the
+  // same commit, and it must still be counted once.
   const processed = new Set(state.processed || []);
   // A fresh cache must cover the whole history, even if this run was only
-  // asked about one commit — otherwise it would shrink to that one commit.
+  // asked about one commit. Otherwise it would shrink to that one commit.
   const targeted = !fresh && (rangeArg || commitArg);
   const candidates = commitList(root, fresh ? null : rangeArg, fresh ? null : commitArg, state);
   const shas = candidates.filter((sha) => !processed.has(sha));
@@ -378,7 +378,7 @@ function cmdUpdate(root, args) {
   if (shas.length === 0) {
     console.log(
       skipped
-        ? `ai-codekeep: nothing to do — ${skipped} commit(s) already in the ledger.`
+        ? `ai-codekeep: nothing to do, ${skipped} commit(s) already in the ledger.`
         : "ai-codekeep: no commits to process."
     );
     return;
@@ -394,9 +394,9 @@ function cmdUpdate(root, args) {
 
     for (const f of info.files) {
       if (f.total === 0) continue;
-      // Never track ai-codekeep's own files — the tool measuring its own
-      // config would put meta-noise in every report and make ledgers
-      // diverge between clones based on when the enable-commit landed.
+      // Never track ai-codekeep's own files. Measuring its own config would
+      // add noise to every report and make ledgers differ between clones,
+      // depending on when the commit that enabled tracking landed.
       if (isOwnFile(f.path)) continue;
       const { share, source } = fileAttribution(commit, f.path);
       if (!data[f.path]) data[f.path] = { history: [] };
@@ -437,9 +437,10 @@ function cmdUpdate(root, args) {
   );
 }
 
-// What a range of commits (typically a branch: base..head) did to the
-// codebase — the merge summary. Because every ledger field is a pure function
-// of history, "before" is exact: the same file recomputed without the range.
+// What a range of commits (usually a branch, base..head) did to the codebase.
+// This is the merge summary. Because every ledger field is calculated from
+// history alone, "before" is exact: the same file recalculated without the
+// range's commits.
 function reportRange(root, data, range, asJson) {
   const out = git(["log", "--format=%H", range], root);
   const shas = out ? out.split("\n") : [];
@@ -486,12 +487,12 @@ function reportRange(root, data, range, asJson) {
     return;
   }
   console.log(`Range ${range}: ${shas.length} commit(s), ${touched.length} file(s) touched`);
-  if (notIngested) console.log(`  ${notIngested} commit(s) not in the ledger yet — run "update" first for a complete summary.`);
+  if (notIngested) console.log(`  ${notIngested} commit(s) are not in the ledger yet. Run "update" first for a complete summary.`);
   console.log(`AI share of changes in range: ${(summary.ai_share_of_changes * 100).toFixed(1)}%`);
   console.log(`Fixes in range: ${summary.fixes} (of AI-authored code: ${summary.fixes_of_ai_code})`);
   const show = (label, list) => {
     console.log(`${label}: ${list.length ? "" : "none"}`);
-    for (const h of list) console.log(`  ${h.file}  (risk ${h.before.toFixed(2)} → ${h.after.toFixed(2)})`);
+    for (const h of list) console.log(`  ${h.file}  (risk went from ${h.before.toFixed(2)} to ${h.after.toFixed(2)})`);
   };
   show("New hotspots", newHotspots);
   show("Worsened hotspots", worsened);
@@ -502,8 +503,8 @@ function cmdReport(root, args) {
   if (!existsSync(ledger)) {
     console.log(
       existsSync(config)
-        ? 'ai-codekeep: no ledger yet — run "update" first.'
-        : 'ai-codekeep: tracking is not enabled in this repo — run "mode standard" to enable it.'
+        ? 'ai-codekeep: there is no ledger yet. Run "update" first.'
+        : 'ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" to turn it on.'
     );
     return;
   }
@@ -524,8 +525,8 @@ function cmdReport(root, args) {
 
   // Feedback-loop latency: how long AI-authored code has sat since the
   // most recent AI commit touched it, in whole days. Only meaningful for
-  // files currently owned by AI (last_touched_by === "ai") — once a human
-  // has touched a file since, its provenance moved on and this resets.
+  // files where AI wrote the newest commit (last_touched_by === "ai"). Once a
+  // person has touched the file since, this resets.
   const nowSeconds = Date.now() / 1000;
   for (const f of files) {
     f.days_since_ai_touch =
@@ -540,8 +541,8 @@ function cmdReport(root, args) {
 
   // Attribution-segmented incident rate: a git-only approximation of DORA's
   // Change Failure Rate, split by who authored the commit. Only meaningful
-  // once at least one commit has actually been marked Incident-Linked —
-  // otherwise it's silently omitted rather than shown as a misleading 0%.
+  // once at least one commit has actually been marked as an incident.
+  // Until then it's left out instead of showing a misleading 0%.
   const commitsByAuthor = { ai: 0, human: 0 };
   const incidentsByAuthor = { ai: 0, human: 0 };
   for (const f of files) {
@@ -559,8 +560,8 @@ function cmdReport(root, args) {
       }
     : null;
 
-  // How much of the picture rests on inference rather than attestation —
-  // reported so nobody mistakes assumed shares for measured ones.
+  // How much of the picture rests on inference rather than explicit
+  // attribution. Reported so nobody mistakes estimates for measurements.
   const inferredCommits = new Set();
   for (const f of files) {
     for (const h of f.history) if (INFERRED_SOURCES.has(h.source)) inferredCommits.add(h.commit);
@@ -592,12 +593,12 @@ function cmdReport(root, args) {
   );
   if (incidentRate) {
     console.log(
-      `Incident rate — AI-authored: ${(incidentRate.ai * 100).toFixed(1)}%, human-authored: ${(incidentRate.human * 100).toFixed(1)}% (of each group's commits)`
+      `Incident rate: AI-written ${(incidentRate.ai * 100).toFixed(1)}%, human-written ${(incidentRate.human * 100).toFixed(1)}% (of each group's commits)`
     );
   }
   if (inferredCommits.size) {
     console.log(
-      `Inferred from other tools' AI disclosures: ${inferredCommits.size} commit(s) — shares assumed, not attested`
+      `Inferred from other tools' AI disclosures: ${inferredCommits.size} commit(s). Their shares are estimates.`
     );
   }
   console.log("");
@@ -651,9 +652,9 @@ function cmdInfer(root, args) {
   const current = loadJSON(config, { mode: "off" });
   const [action, pattern] = args;
   const save = (next) => saveJSON(config, { ...next, updated: new Date().toISOString() });
-  // The ledger is a cache derived from history, so after anything that
-  // changes how history is read, re-derive it — otherwise the toggle would
-  // only affect future commits and the report would quietly mix both rules.
+  // The ledger is a cache built from history. After anything that changes
+  // how history is read, rebuild it. Otherwise the setting would only affect
+  // future commits, and the report would quietly mix both rules.
   const rebuildIfPresent = () => {
     if (existsSync(ledger)) cmdUpdate(root, ["--rebuild"]);
   };
@@ -669,7 +670,7 @@ function cmdInfer(root, args) {
   }
   if (action === "on" || action === "off") {
     if (!existsSync(config)) {
-      console.error('ai-codekeep: tracking is not enabled in this repo — run "mode standard" first.');
+      console.error('ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" first.');
       process.exit(1);
     }
     save({ ...current, infer_ai_identities: action === "on" });
@@ -759,7 +760,7 @@ function cmdHook(root, args) {
     const ok = target && existsSync(target);
     console.log(
       `ai-codekeep: post-commit hook is installed (${hookPath})` +
-        (ok ? "." : ` but its target is missing (${target}) — run "hook install" again.`)
+        (ok ? "." : `, but the file it runs is missing (${target}). Run "hook install" again.`)
     );
     return;
   }
@@ -779,7 +780,7 @@ function cmdHook(root, args) {
     process.exit(1);
   }
   if (!existsSync(paths(root).config)) {
-    console.error('ai-codekeep: tracking is not enabled in this repo — run "mode standard" first.');
+    console.error('ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" first.');
     process.exit(1);
   }
   // Forward slashes work for node on every platform, and keep the path free
@@ -793,7 +794,7 @@ function cmdHook(root, args) {
     `if command -v node >/dev/null 2>&1 && [ -f "${self}" ]; then`,
     `  node "${self}" update --commit HEAD >/dev/null 2>&1 || true`,
     "else",
-    `  echo "ai-codekeep: hook skipped (node not found, or ${self} moved) — run 'hook install' again." >&2`,
+    `  echo "ai-codekeep: hook skipped because node or ${self} could not be found. Run 'hook install' again." >&2`,
     "fi",
     HOOK_END,
     "",
@@ -855,8 +856,8 @@ function addedRanges(sha, root) {
 }
 
 function contributorFor(share, model) {
-  // Agent Trace has an explicit "unknown" — a commit with no attestation is
-  // exported as unknown rather than guessed to be human.
+  // Agent Trace has an explicit "unknown", so a commit with no attribution
+  // is exported as unknown instead of being guessed as human.
   let type = "unknown";
   if (share != null) type = share >= 1 ? "ai" : share <= 0 ? "human" : "mixed";
   const contributor = { type };

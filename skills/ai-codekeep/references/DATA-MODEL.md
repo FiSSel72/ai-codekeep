@@ -1,29 +1,29 @@
 # Data model
 
-**The source of truth is the commit history itself** — the
-`Ai-Codekeep-Ledger` trailers (and git-ai/whogitit notes, where present)
-that travel with every commit. Commits merge, rebase, push, and clone
-because git already knows how to do that; nothing ai-codekeep stores can
-get out of sync with them, because everything ai-codekeep stores is
-*derived from* them.
+The real record is the commit history. Each commit carries an
+`Ai-Codekeep-Ledger` trailer (and sometimes git-ai or whogitit notes), and
+those travel with the commit wherever it goes. Git already knows how to merge,
+rebase, push, and clone commits, so nothing ai-codekeep stores can drift out of
+sync with them. Everything it stores is built from them.
 
-Three files live under `.ai-codekeep/` at the repo root, split by role:
+There are three files in `.ai-codekeep/` at the root of the repo:
 
-- **`config.json` — committed.** The team's shared settings (mode,
-  ask-for-message, inference). The only file meant to be pushed.
-- **`ledger.json` and `state.json` — local caches, never committed.**
-  Deterministically rebuilt from commit history: same history and same
-  settings in, same ledger out — regardless of the order commits were
-  ingested in — so two clones can't disagree and there is nothing to
-  merge-conflict. ai-codekeep writes a `.ai-codekeep/.gitignore` covering
-  both the first time it runs, so this is enforced automatically. If a
-  cache ever seems wrong (heavy rebases, stats accumulated from abandoned
-  branches), `ai-codekeep update --rebuild` throws it away and re-derives
-  from the current branch's history.
+- **`config.json` is committed.** It holds the team's shared settings: the
+  mode, `ask-for-message`, and inference. It's the only file meant to be
+  pushed.
+- **`ledger.json` and `state.json` are local caches and never committed.**
+  They're rebuilt from commit history, and the same history and settings
+  always give the same ledger, whatever order the commits were processed in.
+  So two clones can't disagree, and there's nothing to cause merge conflicts.
+  The first time ai-codekeep runs, it writes a `.ai-codekeep/.gitignore` that
+  excludes both. If a cache ever looks wrong, for example after heavy
+  rebasing or after leftover data from branches you've abandoned,
+  `ai-codekeep update --rebuild` throws it away and rebuilds it from the
+  current branch.
 
-See [SECURITY.md](https://github.com/FiSSel72/ai-codekeep/blob/master/SECURITY.md) if `reason` text might ever contain
-sensitive detail — reasons live in commit messages, so they go wherever
-your commits go.
+Change reasons live in commit messages, so they go wherever your commits go.
+See [SECURITY.md](https://github.com/FiSSel72/ai-codekeep/blob/master/SECURITY.md)
+if a reason might ever contain something sensitive.
 
 ## `.ai-codekeep/config.json`
 
@@ -37,16 +37,14 @@ your commits go.
 }
 ```
 
-`ask_for_commit_message` (default `false`) controls whether the agent
-drafts the commit subject/body itself, or asks the user for it first and
-uses it verbatim before appending the trailer — see
-[SKILL.md](../SKILL.md).
+`ask_for_commit_message` (off by default) decides whether the agent writes the
+commit message itself, or asks you for it and uses your words exactly before
+adding the trailer. See [SKILL.md](../SKILL.md).
 
-`infer_ai_identities` (default `false`) and `extra_ai_identities` control
-inference from other tools' AI disclosures — see
-[Inference](#inference-from-other-tools-ai-disclosures) below. Because this
-file is committed, every clone applies the same rules and derives the same
-ledger.
+`infer_ai_identities` (off by default) and `extra_ai_identities` control
+inference from other tools' AI disclosures, described in
+[Inference](#inference-from-other-tools-ai-disclosures) below. Since this file
+is committed, every clone uses the same rules and builds the same ledger.
 
 ## `.ai-codekeep/state.json`
 
@@ -61,41 +59,47 @@ ledger.
 }
 ```
 
-`processed` is the full set of commits ever ingested, and it's what makes
-`update` idempotent: re-running it on a commit that's already in the ledger
-is a no-op, so overlapping triggers (a `post-commit` hook *and* an agent
-both running `update --commit HEAD`) can't double-count anything. It grows
-by one 40-char SHA per commit — negligible for years of typical history.
+`processed` lists every commit that has been added to the ledger. This is what
+makes `update` safe to run more than once: a commit that's already in the
+ledger is skipped. So if a git hook and an agent both run
+`update --commit HEAD`, the commit is still counted once. The list grows by one
+40-character SHA per commit, which stays small even after years of history.
 
-`last_processed` is only an optimization: it marks how far a *bare*
-`update` has caught up, so the next one can scan `last_processed..HEAD`
-instead of the whole log. Targeted `--commit`/`--range` runs never advance
-it — they only looked at the commits they were given. If the commit it
-points at is rewritten away (rebase, squash, amend), `update` warns and
-rescans the full history; the `processed` set keeps that rescan from
-double-counting the commits that survived.
+`last_processed` is only a shortcut. It marks how far a plain `update` (one
+without `--commit` or `--range`) has caught up, so the next run can look at
+`last_processed..HEAD` instead of the whole log. Runs with `--commit` or
+`--range` never move it, because they only looked at the commits they were
+given. If that commit disappears because of a rebase, squash, or amend,
+`update` prints a warning and rescans the full history. The `processed` list
+keeps the rescan from counting surviving commits twice.
 
-`schema` is the cache layout version. A cache from an older ai-codekeep
-version is rebuilt from history automatically on the next `update`, even a
-targeted one — upgrading never needs a manual step.
+`schema` is the version of the cache layout. If the cache was written by an
+older version of ai-codekeep, the next `update` rebuilds it from history
+automatically, even a `--commit` run. Upgrading never needs a manual step.
 
 ## `.ai-codekeep/ledger.json`
 
-One entry per file path, keyed by path relative to repo root (renamed
-files continue under their new path). Each `history` entry is one commit
-that touched the file: its committer date (`at`, Unix seconds), lines
-changed (`lines`), attributed `share` (or `null` when there was no
-evidence, which counts as human), and how that was determined (`source`).
+There's one entry per file, keyed by its path from the repo root. Renamed
+files continue under their new path. Each item in `history` is one commit that
+touched the file, with:
 
-**Every other field is recomputed from `history` after each update**, with
-entries ordered by committer date (SHA breaks ties within one second). So
-`last_touched_by` is the author of the *newest* commit, not of whichever
-commit happened to be ingested last — a hook recording today's commit
-before a backfill, or a merge bringing in older commits, yields exactly what
-`update --rebuild` would. `ai_share` is the line-weighted average of every
-entry's share. `last_ai_commit_at` is the newest AI-authored entry's `at`;
-`report` derives `days_since_ai_touch` from it at read time rather than
-storing a constantly-stale value:
+- `at`: the commit date (committer date, Unix seconds)
+- `lines`: how many lines changed
+- `share`: the AI share for that commit, or `null` when there was no
+  evidence (which counts as human)
+- `source`: how the share was determined
+
+Every other field is recalculated from `history` after each update. Entries are
+sorted by commit date, and the SHA breaks ties between commits made in the same
+second. That means `last_touched_by` comes from the newest commit, not from
+whichever commit happened to be processed last. A hook that records today's
+commit before older history is backfilled, or a merge that brings in older
+commits, gives exactly the same result as `update --rebuild`.
+
+`ai_share` is the average share across all entries, weighted by lines
+changed. `last_ai_commit_at` is the date of the newest AI-written entry.
+`report` works out `days_since_ai_touch` from it when you run it, rather than
+storing a number that would go stale:
 
 ```json
 {
@@ -119,118 +123,121 @@ storing a constantly-stale value:
 
 ## Commit trailer: Ai-Codekeep-Ledger
 
-This is the *only* place ai-codekeep writes into a commit message, and it's
-the durable record: it merges, pushes, and clones with the commit it
-belongs to, which is exactly why the derived caches above can be local and
-disposable. Query the ledger (that's what it's for — nobody should be
-grepping commit messages for stats), but understand that the trailer is
-what actually persists and travels; the ledger can always be rebuilt from
-it. And because the trailer lives in commit messages, it stays deliberately
-tiny: a growing block of provenance trailer lines is exactly the kind of
-commit-message noise that disrupts teams with clean-history or squash-merge
-conventions, so it's capped at two lines, regardless of mode.
+This trailer is the only thing ai-codekeep writes into a commit message, and
+it's the part that lasts. It moves with the commit through merges, pushes, and
+clones, which is why the caches above can stay local and be thrown away. Use
+the ledger to answer questions (nobody should be searching commit messages for
+numbers), but remember the trailer is what actually persists. The ledger can
+always be rebuilt from it.
 
-Two trailer lines, at most:
+Because it lives in commit messages, the trailer is kept small. A growing pile
+of trailer lines is exactly the kind of noise that bothers teams who care about
+clean history or squash merges. So it's never more than two lines, in any
+mode:
 
 ```
 Ai-Codekeep-Ledger: ai=82;class=bugfix-of-ai-code;incident=false
 Change-Reason: fix null-deref reported in issue #412
 ```
 
-`Ai-Codekeep-Ledger` is a single `;`-separated `key=value` list — never
-multiple separate trailer lines, so escalating detail across modes (see
-[MODES.md](MODES.md)) only ever adds fields to this one value, it doesn't
-add new lines:
+`Ai-Codekeep-Ledger` is a single list of `key=value` pairs separated by `;`.
+Higher modes (see [MODES.md](MODES.md)) add fields to this one line. They never
+add lines.
 
-| Field | Meaning | Present from |
+| Field | Meaning | Used from |
 |---|---|---|
-| `ai` | AI-authored percentage for this commit (0-100) | `minimal` |
-| `class` | `feature`/`refactor`/`bugfix`/`bugfix-of-ai-code`/`revert` | `standard` |
-| `incident` | `true` only if genuinely tied to a production incident, otherwise omitted/`false` | `standard` |
-| `model` | model identifier in `provider/model` form, e.g. `openai/gpt-5`, `google/gemini-3-pro`, `anthropic/claude-opus-5-5`, `mistral/devstral-2` (the [models.dev](https://models.dev) convention Agent Trace also uses) | `audit` |
-| `session` | opaque session/prompt reference for full traceability | `audit` |
+| `ai` | Percentage of this commit written by AI, from 0 to 100 | `minimal` |
+| `class` | One of `feature`, `refactor`, `bugfix`, `bugfix-of-ai-code`, `revert` | `standard` |
+| `incident` | `true` only if the commit really fixes a production incident. Otherwise left out or `false`. | `standard` |
+| `model` | The model, written as `provider/model`, for example `openai/gpt-5`, `google/gemini-3-pro`, `anthropic/claude-opus-5-5`, or `mistral/devstral-2`. This is the [models.dev](https://models.dev) format that Agent Trace also uses. | `audit` |
+| `session` | A reference to the session or prompt, for full traceability | `audit` |
 
-`Change-Reason` is plain free text, not part of the compact trailer — a
-reason is meant to be read as prose, not parsed, so it stays as ordinary
-human-readable content rather than being packed into `key=value` form.
+`Change-Reason` is plain text on its own line, not part of the compact trailer.
+A reason is meant to be read by people, not parsed, so it stays as an ordinary
+sentence.
 
 ## Interop with git-ai / whogitit
 
-`scripts/ledger.mjs` checks `refs/notes/ai` and `refs/notes/whogitit` for each
-commit before falling back to trailers. Neither tool's schema is assumed
-fixed — `notesFileShare()` in `scripts/ledger.mjs` looks for a handful of
-plausible field names (`files`, `attribution`, `lines`, each with an
-`aiShare`/`ai_share` field) and falls back to the trailer-based estimate if
-none match. If you're on a fork of either tool with a different notes
-schema, that's the one function to adjust.
+For each commit, `scripts/ledger.mjs` checks `refs/notes/ai` and
+`refs/notes/whogitit` before falling back to the trailer. It doesn't assume a
+fixed format for either tool. `notesFileShare()` in `scripts/ledger.mjs` looks
+for a few likely field names (`files`, `attribution`, or `lines`, each with an
+`aiShare` or `ai_share` value) and falls back to the trailer if none match. If
+you use a fork of either tool with a different notes format, that's the only
+function you need to change.
 
 ## Inference from other tools' AI disclosures
 
-Off by default; `infer on` enables it. Many tools and models will never
-follow this skill — cloud agents that commit on their own, editors that add
-a co-author line, contributors on another agent entirely. Inference lets
-the ledger count their work from what they already declare, instead of
-recording it as human.
+Inference is off by default. Turn it on with `infer on`. Many tools and models
+will never follow this skill: cloud agents that commit on their own, editors
+that add a co-author line, or teammates using a different agent entirely. With
+inference on, the ledger counts their work based on what they already write
+into git, instead of recording it as human.
 
-It only applies to a commit with no `ai=` attestation (an explicit trailer
-always wins, and git-ai/whogitit notes win over both). Checked in order,
-first match wins:
+It only applies to commits with no `ai=` value. An explicit trailer always
+wins, and git-ai or whogitit notes win over both. The signals are checked in
+this order, and the first match counts:
 
 | Signal | `source` | Assumed share | Why |
 |---|---|---|---|
-| Commit author is an AI identity | `agent-author` | 100% | The agent wrote and committed the change itself (cloud agents such as Copilot's coding agent, Jules, Devin, Codex) |
-| Any `Assisted-by:` trailer | `assisted-by` | 50% | The disclosure trailer used by the Linux kernel, Fedora, LLVM and others; it says AI helped, not how much |
-| `Co-authored-by:` or `Generated-by:` naming an AI identity | `co-authored-by` | 50% | Added by many agents (Claude Code, Aider, Cursor, Gemini CLI, …); also used for humans, so only known AI identities count |
+| The commit author is an AI tool | `agent-author` | 100% | The agent wrote and committed the change itself. Cloud agents like Copilot's coding agent, Jules, Devin, and Codex do this. |
+| Any `Assisted-by:` line | `assisted-by` | 50% | This is the disclosure line used by the Linux kernel, Fedora, LLVM, and others. It says AI helped, but not how much. |
+| `Co-authored-by:` or `Generated-by:` naming an AI tool | `co-authored-by` | 50% | Many agents add this, including Claude Code, Aider, Cursor, and Gemini CLI. People use the same line for human co-authors, so only known AI identities count. |
 
-The 50% is an assumption, not a measurement — these trailers say AI was
-involved but not how much — which is why such entries get `confidence:
-"inferred"`, why `report` states how many commits rest on inference, and
-why they export to Agent Trace as `mixed` rather than `ai`.
+The 50% is a guess, not a measurement, because these lines say AI was involved
+without saying how much. That's why these entries are marked
+`confidence: "inferred"`, why `report` says how many commits depend on
+inference, and why they export to Agent Trace as `mixed` rather than `ai`.
 
-Identities live in [assets/ai-identities.json](../assets/ai-identities.json):
-case-insensitive regexes matched against `Name <email>`, covering 20+
-vendors. They favour precision: names that are also common human first
-names (Claude, Devin, Jules, Kimi, Junie) match only by noreply email or bot
-account, and non-AI automation (dependabot, renovate) is excluded. Add your
-own with `infer add <regex>` (stored in `extra_ai_identities`); `infer list`
-shows everything active. Turning inference on or off, or changing patterns,
-rebuilds the local ledger so the whole history follows one rule. Since the
-built-in list ships with the skill, clones on different skill versions can
-disagree — pin the version (for example via `npx skills`' lock file) if that
-matters to your team.
+The known identities are in
+[assets/ai-identities.json](../assets/ai-identities.json). Each one is a
+case-insensitive regular expression matched against `Name <email>`, and
+together they cover more than 20 vendors. They're written to avoid false
+matches. Tool names that are also common first names (Claude, Devin, Jules,
+Kimi, Junie) only match by noreply email or bot account, and automation bots
+that aren't AI (dependabot, renovate) are left out.
+
+Add your own patterns with `infer add <regex>`. They're stored in
+`extra_ai_identities`, and `infer list` shows everything that's active. Turning
+inference on or off, or changing the patterns, rebuilds the local ledger so the
+whole history follows the same rule. The built-in list ships with the skill, so
+clones running different skill versions can disagree. If that matters to your
+team, pin the version, for example with the lock file `npx skills` creates.
 
 Each ledger `history` entry records its `source`: `notes`, `trailer`,
-`agent-author`, `assisted-by`, `co-authored-by`, or `null` (no evidence,
-counted as human). The ledger never stores which identity matched.
+`agent-author`, `assisted-by`, `co-authored-by`, or `null` when there was no
+evidence (counted as human). The ledger never stores which identity matched.
 
 ## Export: Agent Trace
 
-[Agent Trace](https://agent-trace.dev) is an open specification (v0.1, RFC,
-January 2026) for recording AI code attribution, backed by Cursor, Cognition,
-git-ai, Vercel, and others. It defines a record format but deliberately not
-where records are stored, so ai-codekeep doesn't change its own storage —
-it exports on demand:
+[Agent Trace](https://agent-trace.dev) is an open specification for recording
+AI code attribution (version 0.1, published as an RFC in January 2026). It's
+backed by Cursor, Cognition, git-ai, Vercel, and others. It defines what a
+record looks like but not where records are stored, so ai-codekeep keeps its
+own storage and exports on request:
 
 ```
-ledger.mjs export --agent-trace [--range A..B]   # JSON Lines on stdout
+ledger.mjs export --agent-trace [--range A..B]    # JSON Lines on stdout
 ```
 
-One record per commit that added lines. How ai-codekeep data maps onto it:
+It writes one record for each commit that added lines. This is how
+ai-codekeep's data fills in the Agent Trace fields:
 
 | Agent Trace field | Filled from |
 |---|---|
-| `version` | `"0.1"` (the schema's version pattern is `major.minor`) |
-| `id` | name-based UUID derived from the commit SHA, so re-exports are stable |
-| `timestamp` | commit author date |
+| `version` | `"0.1"` (the schema expects `major.minor`) |
+| `id` | A UUID derived from the commit SHA, so exporting again gives the same id |
+| `timestamp` | The commit's author date |
 | `vcs` | `{ "type": "git", "revision": <full SHA> }` |
 | `tool` | `{ "name": "ai-codekeep", "version": <CLI version> }` |
-| `files[].conversations[].ranges` | exact line ranges the commit **added**, from `git show --unified=0` |
-| `contributor.type` | `ai=100` → `ai`, `ai=0` → `human`, anything between → `mixed`, no attestation → `unknown`; with inference on, agent-authored → `ai` and assisted/co-authored → `mixed` |
-| `contributor.model_id` | the trailer's `model=` field, when present |
-| `metadata["ai-codekeep"]` | `class`, `incident`, `reason`, `session` from the trailers; `inferred_from` and `inferred_via` (the AI tool identity) for inferred commits |
+| `files[].conversations[].ranges` | The exact lines the commit added, from `git show --unified=0` |
+| `contributor.type` | `ai=100` becomes `ai`, `ai=0` becomes `human`, anything in between becomes `mixed`, and no attribution becomes `unknown`. With inference on, agent-authored commits become `ai` and assisted or co-authored ones become `mixed`. |
+| `contributor.model_id` | The trailer's `model=` field, when there is one |
+| `metadata["ai-codekeep"]` | `class`, `incident`, `reason`, and `session` from the trailers, plus `inferred_from` and `inferred_via` (the AI tool's identity) for inferred commits |
 
-Two honest limits: attribution is per commit (one `ai=` share), so every
-range in a commit carries the same contributor; and commits with no
-attestation export as `unknown` — Agent Trace has that category, so the
-export uses it rather than guessing `human` the way the local ledger does.
-Merge commits and pure deletions produce no ranges and are skipped.
+There are two limits to know about. Attribution is per commit (one `ai=`
+share), so every range in a commit gets the same contributor. And commits with
+no attribution export as `unknown`: Agent Trace has that category, so the
+export uses it instead of assuming `human` the way the local ledger does.
+Merge commits and commits that only delete lines have no added ranges, so
+they're skipped.

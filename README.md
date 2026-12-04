@@ -1,100 +1,108 @@
 # ai-codekeep
 
-Attribution without a feedback loop is just trivia. Plenty of tools will
-tell you "62% of this repo is AI-written." ai-codekeep exists to tell you
-*which* 62% is actually costing you rework — and to let your coding agent,
-whichever model or vendor it comes from, manage that tracking itself at a
-verbosity level you choose.
+Plenty of tools can tell you that 62% of your repo was written by AI. That
+number alone doesn't help much. ai-codekeep tells you which part of that 62%
+keeps needing fixes, so you know where to look. Your coding agent does the
+tracking as it works, whatever model or vendor it comes from, at a level of
+detail you choose.
 
 ## Why ai-codekeep
 
-Most attribution tracking stops at "who wrote this line." ai-codekeep goes
-a step further and asks whether that line held up:
+Most attribution tools stop at "who wrote this line." ai-codekeep also asks
+whether that line held up.
 
-- **Outcome-aware, not just attribution-aware** — links AI authorship to
-  the fixes, reverts, and incidents it caused downstream, and reports a
-  risk-sorted hotspot list (`ai_share × churn × fix_rate`), not a raw
+- **It follows the outcome.** AI-written files are linked to the fixes,
+  reverts, and incidents that came after them. The report ranks files by
+  risk (`ai_share * churn * fix_rate`) instead of handing you one big
   percentage.
-- **Zero install** — a skill plus a plain Node CLI. No git extension,
-  background daemon, or binary to set up.
-- **Quiet by default** — commit trailers stay capped at two lines, and
-  inline code comments are opt-in only, at `verbose`+ — nothing scattered
-  through your source by default.
-- **Reasons, not just numbers** — every commit either captures a change
-  reason or explicitly asks for one, depending on mode.
+- **Nothing extra to install.** It's a skill plus a small Node script. No git
+  extension, no background service, no binary.
+- **It stays out of the way.** Each commit gets at most two short trailer
+  lines. Comments inside your code are off unless you turn them on with the
+  `verbose` or `audit` modes.
+- **It records why.** Every commit carries a reason for the change, or the
+  agent asks you for one, depending on the mode.
 
-If you already run git-ai or whogitit, ai-codekeep layers on top of them —
-see [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#interop-with-git-ai--whogitit).
-If you don't, it works standalone via commit trailers.
+If you already use git-ai or whogitit, ai-codekeep reads their data and builds
+on it (see
+[DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#interop-with-git-ai--whogitit)).
+If you don't, it works on its own using commit trailers.
 
 ## Install
 
-ai-codekeep is a standard [Agent Skill](https://agentskills.io), so it works
-with Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and the other
-agents that support the format.
+ai-codekeep is a standard [Agent Skill](https://agentskills.io). It works with
+Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and the other agents
+that support the format.
 
-**Any agent** — via the cross-agent [`skills`](https://github.com/vercel-labs/skills) installer:
+For any agent, use the cross-agent
+[`skills`](https://github.com/vercel-labs/skills) installer:
 
 ```bash
-npx skills add FiSSel72/ai-codekeep            # current project; -g for global, -a <agent> to pick one
+npx skills add FiSSel72/ai-codekeep    # add -g for all projects, -a <agent> for one agent
 ```
 
-**Claude Code** — as a plugin (also puts an `ai-codekeep` command on PATH):
+For Claude Code, you can also install it as a plugin. This also gives you an
+`ai-codekeep` command:
 
 ```
 /plugin install ai-codekeep --marketplace FiSSel72/ai-codekeep
 ```
 
-Per-agent details and what's been verified where: [docs/AGENT-SUPPORT.md](docs/AGENT-SUPPORT.md).
+[docs/AGENT-SUPPORT.md](docs/AGENT-SUPPORT.md) lists each agent and what has
+been tested where.
 
 ## Quick start
 
-Tracking is opt-in per repository. In the repo you want tracked, ask your
-agent to *"enable ai-codekeep"*, or run the CLI that ships inside the skill
-yourself:
+Tracking is off until you turn it on for a repository. In the repo you want
+to track, ask your agent to "enable ai-codekeep", or run the script that comes
+with the skill:
 
 ```bash
-node .agents/skills/ai-codekeep/scripts/ledger.mjs mode standard   # path depends on where your agent installs skills
-node .agents/skills/ai-codekeep/scripts/ledger.mjs hook install    # keep the ledger current, whoever commits
+node .agents/skills/ai-codekeep/scripts/ledger.mjs mode standard
+node .agents/skills/ai-codekeep/scripts/ledger.mjs hook install
 ```
 
-Commit `.ai-codekeep/config.json` so your team shares the setting. A repo
-without it is treated as `off` — nothing happens until you turn it on.
+The path depends on where your agent installs skills. The second command adds
+a git hook that keeps the ledger up to date no matter who commits.
+
+Then commit `.ai-codekeep/config.json` so your team shares the same settings.
+A repo without that file is treated as `off`.
 
 ## Modes
 
-`off → minimal → standard → verbose → audit` — each level only adds detail,
-never changes the meaning of a field. Full table in
-[MODES.md](skills/ai-codekeep/references/MODES.md).
+There are five modes: `off`, `minimal`, `standard`, `verbose`, and `audit`.
+Each step up adds detail and never changes what an existing field means. The
+full table is in [MODES.md](skills/ai-codekeep/references/MODES.md).
 
 ## Metrics
 
-Per-file AI share, confidence, fix count, revert count, and a risk score
-(`ai_share × churn × fix_rate`) meant to surface files that are *both*
-AI-heavy and demonstrably expensive — not just AI-heavy. Full definitions in
+For each file you get the AI share, how confident that number is, how many
+fixes and reverts it needed, and a risk score. The risk score is high only
+when a file is both mostly AI-written and costly to maintain, not just when
+AI wrote a lot of it. Full definitions are in
 [METRICS.md](skills/ai-codekeep/references/METRICS.md).
 
 ## What this is not
 
-ai-codekeep is a file-level code-quality signal, not an individual
-productivity or performance-evaluation system. The tool never aggregates by
-person — `history[].author` is always `"ai"` or `"human"`, never a real
-name — and none of its metrics were validated as a measure of any one
-engineer's output.
+ai-codekeep measures code quality at the file level. It is not a tool for
+judging individual people. It never groups numbers by person (`author` in the
+ledger is only ever `"ai"` or `"human"`), and none of its metrics were built
+to measure any one engineer's work.
 
-One honest caveat: that's a policy choice, not a technical guarantee.
-Trailers live in commits and commits carry author names, so anyone with
-`git log` could derive per-person numbers themselves — no tool can prevent
-that. What we can do is refuse to make it easy: per the
+To be clear about the limits: this is a choice the tool makes, not something
+it can enforce. The trailers live in git commits, and commits carry author
+names, so anyone with `git log` could work out per-person numbers on their
+own. What ai-codekeep can do is refuse to make that easy. It will never ship a
+per-person view, in line with the
 [SPACE framework](https://queue.acm.org/detail.cfm?id=3454124)'s warning
-against Activity-style metrics doubling as performance signals, ai-codekeep
-will never ship a per-engineer view, and if your team needs that boundary
-enforced, it needs a team agreement — not a tool feature.
+against using activity metrics to rate people. If your team wants that line
+held, agree on it as a team.
 
 ## CLI
 
-The whole CLI is `skills/ai-codekeep/scripts/ledger.mjs` (also available as
-`ai-codekeep` via the Claude Code plugin or npm). Run it from inside a git repo:
+The whole CLI is one file, `skills/ai-codekeep/scripts/ledger.mjs`. The Claude
+Code plugin and the npm package also make it available as `ai-codekeep`. Run
+it from inside a git repository:
 
 ```
 ai-codekeep status
@@ -107,57 +115,60 @@ ai-codekeep hook <install|uninstall|status>
 ai-codekeep export --agent-trace [--range A..B]
 ```
 
-`ask-for-message` (default off) makes the agent ask you for the commit
-subject/body and use it verbatim instead of drafting one itself — the
-trailer still gets appended either way.
+`ask-for-message` is off by default. When it's on, the agent asks you for the
+commit message and uses your words exactly, instead of writing one itself.
+The trailer is added either way.
 
 ## Any model, any vendor
 
-ai-codekeep doesn't depend on any one model or agent. It picks up AI
-involvement at three levels, from most to least precise:
+ai-codekeep doesn't depend on one model or one agent. It picks up AI
+involvement in three ways, from most to least precise:
 
-1. **Agents that follow the skill** — any model in any agent that supports
-   Agent Skills writes an explicit `ai=` share and a change reason with
-   every commit.
-2. **Tools that only disclose** — with `infer on` (off by default), commits
-   without that trailer still count as AI-assisted when another tool has
-   declared it: an AI agent as the commit author (cloud agents like Copilot's
-   coding agent, Jules, Devin, and Codex commit under their own identity),
-   an `Assisted-by:` trailer, or an AI identity in `Co-authored-by:`. The
-   identity list covers 20+ vendors and is extendable with `infer add`.
-   Shares for these are documented assumptions, and reports say how many
-   commits rest on them.
-3. **Everything else** — the post-commit hook ingests every commit whoever
-   makes it. Inline autocomplete that leaves no trace in git can't be
-   attributed by any tool, this one included.
+1. **Agents that follow the skill.** Any model in any agent that supports
+   Agent Skills writes an exact AI share and a reason with every commit.
+2. **Tools that only announce themselves.** With `infer on` (off by default),
+   a commit without that trailer can still count as AI-assisted if another
+   tool said so. That covers three cases:
+   - an AI agent is the commit author (cloud agents like Copilot's coding
+     agent, Jules, Devin, and Codex commit under their own name)
+   - the commit has an `Assisted-by:` line
+   - an AI tool is listed in `Co-authored-by:`
 
-## Standards and interop
+   The built-in list covers more than 20 vendors, and you can add your own
+   with `infer add`. The shares for these commits are estimates, and the
+   report tells you how many commits rely on them.
+3. **Everything else.** The git hook records every commit, whoever made it.
+   Autocomplete that leaves no trace in git can't be attributed by any tool,
+   including this one.
 
-- **[Agent Skills](https://agentskills.io)** — the skill folder follows the
-  open spec (frontmatter, `scripts/`, `references/`), so one install works
-  across agents.
-- **[Agent Trace](https://agent-trace.dev)** — `export --agent-trace` emits
-  attribution as Agent Trace records, the open format backed by Cursor,
-  Cognition, git-ai, and others. Mapping in [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#export-agent-trace).
-- **git-ai / whogitit notes** — read automatically when present.
-- **Other tools' AI disclosures** — ai-codekeep never removes the
-  `Co-authored-by:` or `Assisted-by:` lines your agent or project policy adds.
-  With `infer on` it can also *count* them (see "Any model, any vendor"
-  above).
+## Standards it works with
+
+- **[Agent Skills](https://agentskills.io):** the skill folder follows the
+  open spec, so one install works across agents.
+- **[Agent Trace](https://agent-trace.dev):** `export --agent-trace` writes
+  attribution in this open format, which is backed by Cursor, Cognition,
+  git-ai, and others. The field mapping is in
+  [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#export-agent-trace).
+- **git-ai and whogitit notes:** read automatically when they exist.
+- **Other tools' AI trailers:** ai-codekeep never removes the
+  `Co-authored-by:` or `Assisted-by:` lines your agent or project adds. With
+  `infer on`, it counts them too.
 
 ## Development
 
-`npm test` runs the end-to-end suite (Node's built-in test runner, no
-dependencies); CI runs it on Linux, macOS, and Windows. See
-[CONTRIBUTING.md](CONTRIBUTING.md) and, for AI agents working on this repo,
-[AGENTS.md](AGENTS.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+`npm test` runs the end-to-end tests. They use Node's built-in test runner and
+need no dependencies. CI runs them on Linux, macOS, and Windows. See
+[CONTRIBUTING.md](CONTRIBUTING.md) to get started. AI agents working on this
+repo should read [AGENTS.md](AGENTS.md). Release notes are in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-Early — the risk-score constants in particular are a documented starting
-heuristic (see [METRICS.md](skills/ai-codekeep/references/METRICS.md#risk-score-starting-heuristic--tune-per-project)),
-not something validated against real project data yet. Issues and PRs with
-real-world tuning data are the most useful contribution right now.
+This is an early project. The risk score formula in particular is a starting
+point, not something tuned on real project data yet (see
+[METRICS.md](skills/ai-codekeep/references/METRICS.md#risk-score)). If you
+run it on a real repo, issues and PRs with what you learned are the most
+useful contribution right now.
 
 ## License
 

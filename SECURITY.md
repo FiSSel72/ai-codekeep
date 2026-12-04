@@ -1,48 +1,52 @@
 # Security & privacy
 
-- **No telemetry, no network calls, no accounts.** Everything ai-codekeep
-  does is a local `git` invocation and a local JSON file write. What leaves
-  the machine is what git pushes: your commits (which carry the trailers)
-  and `.ai-codekeep/config.json`. The derived caches (`ledger.json`,
-  `state.json`) are auto-gitignored and never leave your machine.
-- **`.ai-codekeep/ledger.json` is a plain-text file.** `Change-Reason`
-  trailers and ledger `history[].reason` entries are free text supplied by a
-  human or inferred from an issue/PR title. Treat them like any other commit
-  message: don't put secrets, tokens, or credentials in a change reason. If
-  your team has compliance requirements around commit message content,
-  those requirements apply here too — this skill introduces no new leakage
-  path beyond ordinary git usage, but also no redaction of its own.
-- **Reading git-ai / whogitit notes is read-only.** The CLI never
-  writes to `refs/notes/ai` or `refs/notes/whogitit`; it only reads them if
-  present, so it can't corrupt data those tools own.
-- **Opt-in by design.** A repo with no `.ai-codekeep/config.json` is
-  treated as `off` — no files are created, no commit trailers are added,
-  until someone explicitly runs `ai-codekeep mode <level>`.
-- **Inference reads commit identities, but never stores them.** With
-  `infer on`, the CLI matches each commit's author and its
-  `Co-authored-by:` / `Generated-by:` lines against AI-agent patterns. The
-  ledger records only *how* a commit was attributed (`agent-author`,
-  `co-authored-by`, …), never which identity matched. `export
-  --agent-trace` does include the matched AI tool identity (for example
-  `Copilot <…@users.noreply.github.com>`) as `inferred_via`, since that
-  record format exists to say which tool contributed; it never includes
-  human identities.
-- **The git hook runs local code on every commit.** `hook install` adds a
-  post-commit hook that runs the installed copy of `ledger.mjs` by absolute
-  path. It only ever reads git history and writes the local cache, but like
-  any hook it executes whatever is at that path — keep the skill folder as
-  trusted as the rest of your toolchain, and `hook uninstall` removes it.
-- **Not an individual performance signal — by policy, not by cryptography.**
-  The ledger tracks files, not people: `history[].author` is always `"ai"`
-  or `"human"`, never an identity, and there is no per-engineer aggregation
-  anywhere in the tool. Be clear-eyed about what that does and doesn't
-  protect: trailers are attached to ordinary git commits, which carry
-  author names, so plain `git log` can correlate AI share with individuals
-  regardless of what this tool does. ai-codekeep's contribution is refusing
-  to build or normalize that view — it wasn't designed or validated for
-  performance evaluation, and using commit data that way is the exact
-  misuse the SPACE framework warns against. If that boundary matters in
-  your org, enforce it as a working agreement.
+**No telemetry, no network calls, no accounts.** Everything ai-codekeep does
+is a local git command or a local file write. The only things that leave your
+machine are what git pushes: your commits, which carry the trailers, and
+`.ai-codekeep/config.json`. The local caches (`ledger.json` and `state.json`)
+are ignored by git automatically and stay on your machine.
 
-Found a security issue? Open an issue on the repo rather than a PR with the
-details, so it can be triaged privately first.
+**Change reasons are plain text.** The `Change-Reason` trailer and the
+`reason` field in the ledger are free text, written by a person or taken from
+an issue or PR title. Treat them like any commit message and never put
+secrets, tokens, or passwords in them. If your team has rules about what can
+go in commit messages, those rules apply here too. ai-codekeep doesn't add any
+new way for data to leak beyond normal git use, but it also doesn't redact
+anything for you.
+
+**Notes from other tools are only read.** The CLI reads git-ai and whogitit
+notes (`refs/notes/ai` and `refs/notes/whogitit`) when they exist. It never
+writes to them, so it can't damage data those tools own.
+
+**Nothing happens until you opt in.** A repo without
+`.ai-codekeep/config.json` is treated as `off`. No files are created and no
+trailers are added until someone runs `ai-codekeep mode <level>`.
+
+**Inference looks at commit identities but doesn't keep them.** With
+`infer on`, the CLI checks each commit's author and its `Co-authored-by:` and
+`Generated-by:` lines against a list of AI tool identities. The ledger only
+records how a commit was counted (for example `agent-author` or
+`co-authored-by`), never which identity matched. The one exception is
+`export --agent-trace`: it includes the matched AI tool's identity (for
+example `Copilot <...@users.noreply.github.com>`) as `inferred_via`, because
+that format exists to say which tool contributed. It never includes a
+person's identity.
+
+**The git hook runs local code on every commit.** `hook install` adds a
+post-commit hook that runs the installed `ledger.mjs` by its full path. That
+script only reads git history and writes the local cache. Still, like any git
+hook, it runs whatever is at that path, so treat the skill folder like the
+rest of your tools. `hook uninstall` removes it.
+
+**It's not a way to rate people, but that's a policy, not a lock.** The ledger
+tracks files, not people. `author` is only ever `"ai"` or `"human"`, and the
+tool never totals anything per person. Know where that stops, though: the
+trailers sit in ordinary git commits, and commits carry author names, so
+plain `git log` can link AI usage to individuals no matter what this tool
+does. What ai-codekeep does is refuse to build or encourage that view. It
+wasn't designed or tested for judging performance, and using commit data that
+way is the misuse the SPACE framework warns about. If that matters in your
+organization, make it a team agreement.
+
+Found a security issue? Please open an issue without the details first, so it
+can be looked at privately before anything is published.

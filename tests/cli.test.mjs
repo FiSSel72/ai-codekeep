@@ -1,5 +1,5 @@
 // End-to-end tests: every test drives the real CLI against a throwaway git
-// repository in the OS temp directory. Zero dependencies — node:test only.
+// repository in the OS temp directory. No dependencies, just node:test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -105,7 +105,7 @@ test("usage prints outside a git repository", () => {
 test("a repo that never opted in gets no files and no data", (t) => {
   const dir = makeRepo(t);
   commit(dir, "a.js", "a\n", "feat: a\n\nAi-Codekeep-Ledger: ai=100");
-  assert.match(cli(dir, "update"), /not enabled/);
+  assert.match(cli(dir, "update"), /isn't enabled/);
   assert.ok(!existsSync(path.join(dir, ".ai-codekeep")));
 });
 
@@ -240,7 +240,7 @@ test("a hook whose target moved warns instead of failing silently", (t) => {
   const hookFile = path.join(dir, ".git", "hooks", "post-commit");
   const self = readFileSync(hookFile, "utf8").match(/node "([^"]+)" update/)[1];
   writeFileSync(hookFile, readFileSync(hookFile, "utf8").split(self).join("/nonexistent/ledger.mjs"));
-  assert.match(cli(dir, "hook", "status"), /target is missing/);
+  assert.match(cli(dir, "hook", "status"), /file it runs is missing/);
   writeFileSync(path.join(dir, "a.js"), "a\n");
   git(dir, "add", "a.js");
   const result = spawnSync("git", ["commit", "-q", "-m", "feat: a"], { cwd: dir, encoding: "utf8" });
@@ -259,7 +259,7 @@ test("report leads with hotspots and puts the aggregate last", (t) => {
   cli(dir, "update");
   const out = cli(dir, "report");
   assert.ok(out.indexOf("Top files") < out.indexOf("Project AI share"), out);
-  assert.match(out, /Incident rate — AI-authored: 50\.0%, human-authored: 100\.0%/);
+  assert.match(out, /Incident rate: AI-written 50\.0%, human-written 100\.0%/);
   const json = JSON.parse(cli(dir, "report", "--json"));
   assert.equal(json.incident_rate_by_attribution.ai, 0.5);
   assert.equal(json.inferred_commits, 0);
@@ -325,7 +325,7 @@ test("Agent Trace export follows the v0.1 schema rules", (t) => {
 test("inference: off by default, then each vendor's commit shape, and no false positives", (t) => {
   const dir = makeRepo(t);
   cli(dir, "mode", "standard");
-  // [file, message, author] — one file per scenario.
+  // [file, message, author], one file per scenario.
   const cases = [
     ["claude-code.txt", "feat: a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"],
     ["claude-human.txt", "feat: b\n\nCo-authored-by: Claude Dupont <claude.dupont@example.com>"],

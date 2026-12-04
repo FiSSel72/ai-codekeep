@@ -1,74 +1,81 @@
 # AGENTS.md
 
 Instructions for AI coding agents working on the ai-codekeep repository
-itself. (To *use* ai-codekeep in another project, install the skill — see
-README.md.)
+itself. To use ai-codekeep in another project, install the skill as described
+in README.md.
 
 ## Project overview
 
-ai-codekeep is an [Agent Skill](https://agentskills.io) plus a zero-dependency
-Node CLI. It records AI-vs-human authorship as a compact git commit trailer
-and derives a local ledger that links AI-authored files to later fixes,
-reverts, and incidents.
+ai-codekeep is an [Agent Skill](https://agentskills.io) with a small Node CLI
+that has no dependencies. It records how much of each commit was written by AI
+in a short git commit trailer. From those trailers it builds a local ledger
+that links AI-written files to the fixes, reverts, and incidents that came
+later.
 
 ## Layout
 
-- `skills/ai-codekeep/` — **the product.** Cross-agent installers copy only
-  this folder, so it must be fully self-contained:
-  - `SKILL.md` — agent-facing instructions (Agent Skills format).
-  - `scripts/ledger.mjs` — the entire CLI.
-  - `references/` — modes, metrics, and data-model docs; the source of truth
-    for behavior.
-  - `assets/ai-identities.json` — AI agent identities used by `infer`.
-  - `agents/openai.yaml` — optional Codex UI/invocation metadata.
-- `bin/ai-codekeep` — shim exposing the CLI for npm and Claude Code plugins.
-- `.claude-plugin/` — Claude Code plugin and marketplace manifests.
-- `docs/AGENT-SUPPORT.md` — the per-agent support matrix.
-- `tests/cli.test.mjs` — end-to-end tests (`npm test`), run in CI on
-  Linux, macOS, and Windows.
-- `CHANGELOG.md` — release notes; add an entry for every user-visible change.
+- `skills/ai-codekeep/` is the product. Installers copy only this folder, so
+  everything it needs must live inside it:
+  - `SKILL.md`: instructions for agents (Agent Skills format).
+  - `scripts/ledger.mjs`: the entire CLI.
+  - `references/`: the modes, metrics, and data model docs. These describe
+    the intended behavior.
+  - `assets/ai-identities.json`: the AI tool identities used by `infer`.
+  - `agents/openai.yaml`: optional metadata for Codex's skill picker.
+- `bin/ai-codekeep`: a small wrapper that exposes the CLI to npm and Claude
+  Code plugins.
+- `.claude-plugin/`: the Claude Code plugin and marketplace files.
+- `docs/AGENT-SUPPORT.md`: which agents are supported and how.
+- `tests/cli.test.mjs`: end-to-end tests (`npm test`). CI runs them on Linux,
+  macOS, and Windows.
+- `CHANGELOG.md`: release notes. Add an entry for every change users will
+  notice.
 
 ## Commands
 
-No build step and no dependencies.
+There's no build step and nothing to install.
 
-- Run the CLI: `node skills/ai-codekeep/scripts/ledger.mjs <command>` from
-  inside any git repo (run with no arguments for usage).
-- Run the tests: `npm test` (each test builds a throwaway git repo in the OS
-  temp directory). Add a test for every bug fix and feature. Never point
-  the CLI at this repository itself.
-- Validate the Claude Code plugin manifests: `claude plugin validate .`
+- Run the CLI from inside any git repo:
+  `node skills/ai-codekeep/scripts/ledger.mjs <command>`. Run it with no
+  arguments to see the usage.
+- Run the tests with `npm test`. Each test creates a throwaway git repo in the
+  temp folder. Add a test for every bug fix and feature, and never run the
+  CLI against this repository itself.
+- Check the Claude Code plugin files with `claude plugin validate .`
 
 ## Conventions
 
-- Nothing in `skills/ai-codekeep/` may reference a path outside that folder
-  by relative path. Link repo-root files (SECURITY.md, README.md) with
-  absolute GitHub URLs.
-- Keep `SKILL.md` under 500 lines; move detail into `references/`.
-- `SKILL.md` frontmatter must stay valid per the Agent Skills spec: `name`
-  matches the folder name, `description` at most 1024 characters.
-- Node 18+, ES modules, built-ins only — never add a runtime dependency.
-- Changing what a mode does means updating `references/MODES.md`; changing
-  the ledger or trailer schema means updating `references/DATA-MODEL.md` and
-  bumping the version in `package.json`, `.claude-plugin/plugin.json`, the
-  `SKILL.md` metadata, and `VERSION` in `scripts/ledger.mjs` (a test checks
-  they agree). Changing the ledger cache layout also means bumping
-  `CACHE_SCHEMA`, so existing caches rebuild themselves.
-- Every derived ledger field must stay a pure function of the commit set —
-  never of ingestion order (a test checks incremental == `--rebuild`).
-- Keep examples and wording vendor-neutral: ai-codekeep is for every model
-  and agent, not one vendor's.
-- Additions to `assets/ai-identities.json` need evidence of how the tool
-  actually signs commits, and must not match common human first names.
-- Keep `docs/AGENT-SUPPORT.md` factual: list an agent only once it has been
-  verified to work.
+- Files inside `skills/ai-codekeep/` must never link to anything outside that
+  folder with a relative path. Link to repo files like SECURITY.md or
+  README.md with full GitHub URLs instead.
+- Keep `SKILL.md` under 500 lines. Move details into `references/`.
+- Keep the `SKILL.md` frontmatter valid for the Agent Skills spec: `name` must
+  match the folder name, and `description` must be at most 1024 characters.
+- Use Node 18+, ES modules, and built-in modules only. Never add a runtime
+  dependency.
+- If you change what a mode does, update `references/MODES.md`.
+- If you change the ledger or trailer format, update
+  `references/DATA-MODEL.md` and bump the version in `package.json`,
+  `.claude-plugin/plugin.json`, the `SKILL.md` metadata, and `VERSION` in
+  `scripts/ledger.mjs`. A test checks that these match. If the ledger cache
+  layout changes, also bump `CACHE_SCHEMA` so existing caches rebuild
+  themselves.
+- Every value in the ledger must depend only on which commits exist, never
+  on the order they were processed in. A test checks that an incremental
+  update gives the same result as `--rebuild`.
+- Keep examples and wording vendor-neutral. ai-codekeep is for every model
+  and agent.
+- New entries in `assets/ai-identities.json` need proof of how the tool
+  actually signs its commits, and must not match common first names.
+- Keep `docs/AGENT-SUPPORT.md` accurate. Only list an agent as tested once
+  someone has actually tested it.
 
 ## Commits
 
-Conventional-prefix subject line only (`feat:`, `fix:`, `docs:`, `chore:`),
-no body. Don't commit or push unless the maintainer asks.
+Use a conventional prefix and a subject line only (`feat:`, `fix:`, `docs:`,
+`chore:`), with no body. Don't commit or push unless the maintainer asks.
 
 ## Security
 
-The tool makes no network calls and collects no telemetry; keep it that way.
-Never add per-person aggregation of attribution data (see SECURITY.md).
+The tool makes no network calls and collects no telemetry. Keep it that way.
+Never add totals per person to the attribution data (see SECURITY.md).

@@ -11,147 +11,149 @@ metadata:
 
 # ai-codekeep
 
-Keep a record of who actually wrote the code — agent or human — and whether that
-code held up. Attribution without a quality feedback loop is just trivia; this
-skill exists to turn "82% AI-written" into "82% AI-written and it's the file
-with the most reverts this month."
+Keep track of who actually wrote the code, an agent or a person, and whether
+that code held up. Knowing that a file is 82% AI-written isn't very useful on
+its own. Knowing that it's 82% AI-written and has needed more fixes than any
+other file this month is.
 
 ## The CLI
 
-Everything mechanical goes through one script that ships inside this skill:
-`scripts/ledger.mjs`, relative to this skill's directory. Run it with Node
-from the repository root:
+Everything mechanical is done by one script that ships with this skill:
+`scripts/ledger.mjs`, relative to this skill's folder. Run it with Node from
+the root of the repository:
 
 ```
-node <this-skill's-directory>/scripts/ledger.mjs <command>
+node <this-skill's-folder>/scripts/ledger.mjs <command>
 ```
 
-If an `ai-codekeep` command is already on PATH (the npm package and the
-Claude Code plugin provide one), `ai-codekeep <command>` is equivalent.
-Commands: `status`, `mode`, `ask-for-message`, `infer`, `update`, `report`,
-`hook`, `export`.
-Run it with no arguments for usage.
+If an `ai-codekeep` command is already on the PATH (the npm package and the
+Claude Code plugin provide one), `ai-codekeep <command>` does the same thing.
+The commands are `status`, `mode`, `ask-for-message`, `infer`, `update`,
+`report`, `hook`, and `export`. Run it with no arguments to see how to use
+them.
 
 ## Principles
 
-1. **Commits are the log; the ledger is a local index built from them.** A
-   commit gets one compact `Ai-Codekeep-Ledger:` trailer plus a
-   `Change-Reason:` line — nothing else. Those trailers are the durable
-   record: they merge, push, and clone with the commits they belong to.
-   `.ai-codekeep/ledger.json` is the queryable view derived from them —
-   answer questions from the ledger, but never commit it (it's a local
-   cache, auto-gitignored; only `config.json` is shared). Never scatter
-   "written by AI" comments through source files unless the active mode is
-   `verbose` or `audit` (see [references/MODES.md](references/MODES.md)) —
-   inline provenance comments rot and clutter diffs faster than they help.
-2. **Self-attestation, not detection.** Never try to *guess* whether existing
-   code was AI-written by its style. Only record attribution for changes you
-   yourself are making this session. The one exception is opt-in and works
-   from declarations, never from code: with `infer on`, the CLI counts
-   commits that other tools disclosed as AI-assisted (see "When asked
+1. **Commits are the record, and the ledger is built from them.** Each commit
+   gets one compact `Ai-Codekeep-Ledger:` trailer and one `Change-Reason:`
+   line, nothing more. Those trailers are what lasts: they move with the
+   commit through merges, pushes, and clones. `.ai-codekeep/ledger.json` is a
+   local summary built from them. Answer questions from the ledger, but never
+   commit it. It's a cache that git ignores, and only `config.json` is
+   shared. Don't add "written by AI" comments to source files unless the mode
+   is `verbose` or `audit` (see [references/MODES.md](references/MODES.md)).
+   Those comments go stale and clutter diffs.
+2. **Only report what you did, never guess.** Never try to judge from its
+   style whether existing code was written by AI. Only record attribution for
+   changes you make yourself in this session. The one exception is opt-in and
+   based on what tools declare, never on the code: with `infer on`, the CLI
+   counts commits that other tools marked as AI-assisted (see "When asked
    about it").
-3. **Never fabricate a reason.** A change's reason is either inferred from a
-   linked issue/PR/failing test, taken from the user's own words, or asked
-   for explicitly. Do not invent plausible-sounding justifications.
-4. **Weight by change, not raw lines.** When computing AI share, weight by
-   diff hunks / functions touched this session, not total LOC — reformatting
-   or generated boilerplate should not inflate the percentage.
+3. **Never make up a reason.** A reason comes from a linked issue, PR, or
+   failing test, from the user's own words, or from asking. Don't invent one
+   that just sounds plausible.
+4. **Count changes, not total lines.** When you work out the AI share, count
+   the hunks or functions you changed in this session, not the file's total
+   length. Reformatting or generated boilerplate shouldn't inflate it.
 
 ## Before committing
 
-1. Read `.ai-codekeep/config.json` (`mode` and `ask_for_commit_message`).
-   If it doesn't exist, the repo hasn't opted in: treat it as `off` and do
-   nothing below — never create ai-codekeep files in a repo on your own.
-2. If mode is not `off`:
+1. Read `.ai-codekeep/config.json`, specifically `mode` and
+   `ask_for_commit_message`. If the file doesn't exist, the repo hasn't
+   opted in. Treat it as `off` and skip everything below. Never create
+   ai-codekeep files in a repo on your own.
+2. If the mode is not `off`:
    - If `ask_for_commit_message` is `true`, ask the user for the commit
-     subject/body *before* drafting anything, and use it verbatim — no
-     rewriting or "cleaning up" (a user who answers `wip: updated 1 2 3` gets
-     exactly that, trailers appended after). If `false` (the default), draft
-     the message yourself as you normally would.
-   - Compute this commit's AI share: (lines/hunks you authored this session)
-     / (total changed lines).
-   - Determine the change reason and class:
-     - Look for a linked issue/PR number or failing test name in the
-       conversation or branch name first.
-     - If this change fixes a file whose ledger entry has
-       `last_touched_by: "ai"`, use `class=bugfix-of-ai-code` — this is the
-       signal the whole system exists to produce.
-     - If no reason can be inferred: at `standard` or `verbose`, write
-       `Change-Reason: unspecified` and commit anyway — don't interrupt the
-       user to ask. At `audit`, **ask** for a one-line reason first; a team on
-       `audit` has explicitly opted into that cost.
-   - Append the trailers per the mode's field set
-     ([references/DATA-MODEL.md](references/DATA-MODEL.md) has the grammar).
-     Example at `standard`:
+     message before writing anything, and use it exactly as given. Don't
+     rewrite or tidy it. If they answer `wip: updated 1 2 3`, that's the
+     message, with the trailers added after it. If it's `false` (the
+     default), write the message yourself as usual.
+   - Work out this commit's AI share: the lines or hunks you wrote in this
+     session divided by the total lines changed.
+   - Find the reason and the class:
+     - First look for a linked issue, PR number, or failing test name in the
+       conversation or the branch name.
+     - If the change fixes a file whose ledger entry has
+       `last_touched_by: "ai"`, use `class=bugfix-of-ai-code`. This is the
+       most important signal the system produces.
+     - If you can't find a reason: in `standard` or `verbose`, write
+       `Change-Reason: unspecified` and commit anyway, without stopping to
+       ask. In `audit`, ask the user for a one-line reason first. Teams on
+       `audit` chose that extra step.
+   - Add the trailers using the fields for the current mode. The format is in
+     [references/DATA-MODEL.md](references/DATA-MODEL.md). In `standard` it
+     looks like this:
      ```
      Ai-Codekeep-Ledger: ai=82;class=bugfix-of-ai-code;incident=false
      Change-Reason: fix null-deref reported in issue #412
      ```
-     At `audit`, also add `model=` with your own model id in `provider/model`
-     form (e.g. `openai/gpt-5`, `google/gemini-3-pro`, `anthropic/claude-opus-5-5`).
-     Your own explicit trailer always takes precedence over anything the CLI
-     could infer, so write it even if your harness already adds a co-author
-     line.
-     Set `incident=true` only when the commit resolves a real production
-     incident, never for routine bugfixes — it feeds an incident-rate metric
-     that is only meaningful if used honestly.
-3. After the commit, run `update --commit HEAD` to ingest it into the local
-   ledger. It's idempotent, so it's harmless if the repo's post-commit hook
-   already did it.
+     In `audit`, also add `model=` with your own model in `provider/model`
+     form, for example `openai/gpt-5`, `google/gemini-3-pro`, or
+     `anthropic/claude-opus-5-5`.
+     Your own trailer always wins over anything the CLI could infer, so write
+     it even if your tool already adds a co-author line.
+     Only set `incident=true` when the commit fixes a real production
+     incident, never for an ordinary bug. The incident rate is only useful if
+     this is used honestly.
+3. After committing, run `update --commit HEAD` to add the commit to the local
+   ledger. Running it twice does no harm, so it doesn't matter if the repo's
+   git hook already did it.
 
-### Coexisting with other trailers
+### Other trailers
 
-Keep all trailers in one contiguous block at the end of the message, so
-`git interpret-trailers` and other tooling parse them. ai-codekeep's trailers
-are additive: never remove or replace others. Keep any `Co-authored-by:` or
-`Assisted-by:` line your agent or the project's AI-contribution policy
-requires — ai-codekeep doesn't replace a project's disclosure rules. Never
-add a `Signed-off-by:` on the user's behalf; certifying authorship is theirs
-to do.
+Keep all trailers together in one block at the end of the message, so
+`git interpret-trailers` and other tools can read them. ai-codekeep only adds
+its own lines: never remove or change other trailers. Keep any
+`Co-authored-by:` or `Assisted-by:` line that your agent or the project's AI
+policy requires. ai-codekeep doesn't replace a project's own disclosure rules.
+Never add a `Signed-off-by:` for the user. Signing off is theirs to do.
 
 ## On merge
 
-If mode is `standard` or higher and you are performing the merge yourself,
-run `update`, then `report --range <base>..<head>`, and write its summary
-(AI share of the branch's changes, new or worsened hotspots, fixes of
-AI-authored code) into the merge commit body. At `standard`/`verbose` this is
-informational: name any new hotspot, but don't block. At `audit`, a newly
-created hotspot is a gate: stop and confirm with the user before merging.
+If the mode is `standard` or higher and you're doing the merge yourself, run
+`update`, then `report --range <base>..<head>`, and put its summary in the
+merge commit message: the AI share of the branch's changes, any new or worse
+hotspots, and fixes to AI-written code. In `standard` and `verbose` this is
+for information only, so mention any new hotspot but don't stop the merge. In
+`audit`, a new hotspot is a reason to stop and check with the user before
+merging.
 
 ## When asked about it
 
-- **Status:** run `status` and summarize mode, ask-for-message, inference,
-  and tracked file count in a sentence or two. If the repo isn't enabled, say so and
-  offer to enable it.
-- **Enable or change verbosity:** run `mode <off|minimal|standard|verbose|audit>`
-  rather than editing JSON. Explain what changes at the new level, using
-  [references/MODES.md](references/MODES.md). On first enable, offer
-  `hook install` — a post-commit hook keeps the ledger current regardless of
-  which agent or person commits.
-- **Message authorship:** `ask-for-message <on|off>` toggles whether you ask
-  the user for commit messages instead of drafting them (no argument prints
-  the setting).
-- **Inference from other tools' disclosures:** `infer <on|off>` (off by
-  default). When on, a commit without an `ai=` trailer still counts as
-  AI-assisted if an AI agent is its author or it carries `Assisted-by:` or
-  an AI `Co-authored-by:` — covering tools and models that don't follow this
-  skill. Mention that shares for those are assumptions (agent-authored 100%,
-  assisted 50%) and that `report` says how many commits rely on them.
-  `infer list` shows the built-in vendor identities; `infer add <regex>`
-  covers an in-house bot or a tool missing from the list.
-- **Report:** run `report` (`--json` for raw data, `--top N` to limit,
-  `--range A..B` for what one branch or range changed). Lead
-  with the risk-sorted hotspot list and any unreviewed AI debt; the aggregate
-  percentage is the least useful number in it. Metric definitions are in
+- **Status:** run `status` and sum up the mode, `ask-for-message`, inference,
+  and the number of tracked files in a sentence or two. If the repo isn't
+  enabled, say so and offer to enable it.
+- **Turning it on or changing the mode:** run
+  `mode <off|minimal|standard|verbose|audit>` instead of editing the JSON.
+  Explain what changes at the new level using
+  [references/MODES.md](references/MODES.md). When enabling for the first
+  time, offer `hook install`. The git hook keeps the ledger current whichever
+  agent or person commits.
+- **Commit messages:** `ask-for-message <on|off>` switches between asking the
+  user for commit messages and writing them yourself. With no argument it
+  shows the current setting.
+- **Counting other tools' AI commits:** `infer <on|off>` is off by default.
+  When it's on, a commit without an `ai=` trailer still counts as AI-assisted
+  if an AI agent is its author, or if it has `Assisted-by:` or an AI tool in
+  `Co-authored-by:`. This covers tools and models that don't use this skill.
+  Tell the user that the shares for these are estimates (100% when an agent
+  is the author, 50% when it assisted) and that `report` shows how many
+  commits rely on them. `infer list` shows the built-in vendor identities,
+  and `infer add <regex>` covers an in-house bot or a tool that isn't on the
+  list.
+- **Report:** run `report`. Use `--json` for raw data, `--top N` to limit the
+  list, or `--range A..B` to see what one branch or range changed. Lead with
+  the list of risky files and any unreviewed AI debt. The overall percentage
+  is the least useful number in it. The metrics are explained in
   [references/METRICS.md](references/METRICS.md).
 - **Export:** `export --agent-trace [--range A..B]` writes
-  [Agent Trace](https://agent-trace.dev) records as JSON Lines to stdout,
-  for tools that consume that open attribution format.
+  [Agent Trace](https://agent-trace.dev) records as JSON Lines, for tools
+  that read that open attribution format.
 
 ## Interop
 
 The ledger already reads line-level attribution notes from git-ai
 (`refs/notes/ai`) and whogitit (`refs/notes/whogitit`) when they exist, and
-prefers them over trailer estimates — don't overwrite that data with a
-lower-confidence guess. Details in
+trusts them over trailer estimates. Don't overwrite that data with a less
+reliable guess. Details are in
 [references/DATA-MODEL.md](references/DATA-MODEL.md).
