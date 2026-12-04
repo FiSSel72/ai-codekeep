@@ -1,0 +1,29 @@
+{
+  "description": "Identities of AI coding agents and assistants across vendors, used only when inference is enabled (`infer on`). Each pattern is a case-insensitive regular expression matched against \"Name <email>\" of a commit's author and of its Co-authored-by / Generated-by trailers. Patterns favour precision over recall: names that are also common human first names (Claude, Devin, Jules, Kimi, Junie) are matched by noreply email or bot account, never by the bare name. Non-AI automation (dependabot, renovate, github-actions) is deliberately absent. Teams add their own with `infer add <pattern>`.",
+  "identities": [
+    { "tool": "Claude / Claude Code (Anthropic)", "pattern": "noreply@anthropic\\.com|\\bclaude[ -]?(code|opus|sonnet|haiku|fable|mythos)\\b|\\bclaude\\[bot\\]" },
+    { "tool": "Codex / ChatGPT (OpenAI)", "pattern": "\\bcodex\\b|\\bchatgpt\\b|noreply@openai\\.com" },
+    { "tool": "GitHub Copilot", "pattern": "\\bcopilot\\b" },
+    { "tool": "Gemini / Jules / Antigravity (Google)", "pattern": "\\bgemini\\b|google-labs-jules|\\bjules\\[bot\\]|\\bantigravity\\b" },
+    { "tool": "Cursor", "pattern": "\\bcursor ?agent\\b|cursoragent@|@cursor\\.(com|sh)\\b|\\bcursor\\[bot\\]" },
+    { "tool": "Devin / Windsurf (Cognition)", "pattern": "devin-ai-integration|\\bdevin ai\\b|@devin\\.ai\\b|@cognition\\.ai\\b|\\bwindsurf\\b|\\bcodeium\\b" },
+    { "tool": "Aider", "pattern": "\\baider\\b|@aider\\.chat\\b" },
+    { "tool": "Cline / Roo Code / Kilo Code", "pattern": "\\bcline\\b|\\broo ?code\\b|\\bkilo ?code\\b" },
+    { "tool": "Amp (Sourcegraph)", "pattern": "@ampcode\\.com\\b|\\bamp ?code\\b|\\bsourcegraph amp\\b" },
+    { "tool": "OpenCode", "pattern": "\\bopencode\\b" },
+    { "tool": "Amazon Q / Kiro (AWS)", "pattern": "\\bamazon q\\b|\\bq developer\\b|\\bcodewhisperer\\b|\\bkiro\\b" },
+    { "tool": "Junie / JetBrains AI", "pattern": "\\bjunie\\b.*jetbrains|jetbrains.*\\bjunie\\b|\\bjetbrains ai\\b" },
+    { "tool": "Tabnine", "pattern": "\\btabnine\\b" },
+    { "tool": "Factory Droid", "pattern": "factory-droid|@factory\\.ai\\b" },
+    { "tool": "Augment Code", "pattern": "\\baugment ?code\\b|@augmentcode\\.com\\b" },
+    { "tool": "Qwen Code (Alibaba)", "pattern": "\\bqwen\\b" },
+    { "tool": "Kimi (Moonshot)", "pattern": "\\bkimi[ -]?(k2|code|cli)\\b|@moonshot\\.(ai|cn)\\b" },
+    { "tool": "DeepSeek", "pattern": "\\bdeepseek\\b" },
+    { "tool": "Mistral Vibe / Codestral / Devstral", "pattern": "\\bmistral (vibe|code)\\b|\\bcodestral\\b|\\bdevstral\\b" },
+    { "tool": "Grok (xAI)", "pattern": "\\bgrok\\b|@x\\.ai\\b" },
+    { "tool": "OpenHands", "pattern": "\\bopenhands\\b" },
+    { "tool": "CodeRabbit", "pattern": "\\bcoderabbit\\b" },
+    { "tool": "Sweep", "pattern": "\\bsweep[- ]ai\\b" },
+    { "tool": "App builders (Lovable, v0, Bolt, Replit Agent)", "pattern": "lovable-dev|gpt-engineer-app|\\bv0\\[bot\\]|\\bbolt\\.new\\b|\\breplit[ -]agent\\b" }
+  ]
+}

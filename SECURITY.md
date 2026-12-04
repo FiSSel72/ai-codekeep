@@ -18,6 +18,15 @@
 - **Opt-in by design.** A repo with no `.ai-codekeep/config.json` is
   treated as `off` — no files are created, no commit trailers are added,
   until someone explicitly runs `ai-codekeep mode <level>`.
+- **Inference reads commit identities, but never stores them.** With
+  `infer on`, the CLI matches each commit's author and its
+  `Co-authored-by:` / `Generated-by:` lines against AI-agent patterns. The
+  ledger records only *how* a commit was attributed (`agent-author`,
+  `co-authored-by`, …), never which identity matched. `export
+  --agent-trace` does include the matched AI tool identity (for example
+  `Copilot <…@users.noreply.github.com>`) as `inferred_via`, since that
+  record format exists to say which tool contributed; it never includes
+  human identities.
 - **The git hook runs local code on every commit.** `hook install` adds a
   post-commit hook that runs the installed copy of `ledger.mjs` by absolute
   path. It only ever reads git history and writes the local cache, but like

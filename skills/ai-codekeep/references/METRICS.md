@@ -2,22 +2,26 @@
 
 ## File-level
 
-- **`ai_share`** — rolling, lines-changed-weighted average of the AI-authored
-  percentage across every commit that has touched this file. Weighted by
-  diff size *of each commit*, not raw file LOC, so one large AI-authored
-  initial commit doesn't get diluted to nothing by a hundred one-line human
-  edits, and vice versa.
-- **`last_touched_by`** — `"ai"` or `"human"`, whichever authored the most
-  recent change.
+- **`ai_share`** — lines-changed-weighted average of the AI-authored
+  percentage across every commit that has touched this file, where a commit
+  with no attribution evidence counts as 0%. Weighted by diff size *of each
+  commit*, not raw file LOC, so one large AI-authored initial commit doesn't
+  get diluted to nothing by a hundred one-line human edits, and vice versa.
+- **`last_touched_by`** — `"ai"` or `"human"`, whichever authored the newest
+  commit (by committer date) to touch the file. A commit counts as AI when
+  its share is 50% or more — so with inference on, assisted and co-authored
+  commits count as AI-touched.
 - **`days_since_ai_touch`** *(report-only, derived)* — for files currently
   owned by AI (`last_touched_by == "ai"`), days since the most recent
   AI-authored commit touched them. `null` once a human has touched the file
   since — a feedback-loop-latency number, not just the binary
   "unreviewed debt" flag below.
 - **`confidence`** — `"notes"` (seeded from git-ai/whogitit line-level data),
-  `"self-attested"` (from this session's own commit trailers), or
-  `"unknown"` (no attribution data available for a historical commit — never
-  guessed from code style).
+  `"self-attested"` (from an explicit `ai=` commit trailer), `"inferred"`
+  (opt-in: from another tool's AI disclosure — an AI commit author,
+  `Assisted-by:`, or an AI `Co-authored-by:` — with an assumed share; see
+  DATA-MODEL.md), or `"unknown"` (no attribution data available for a
+  historical commit — never guessed from code style).
 - **`fix_count`** — number of commits against this file whose trailer
   `class` field starts with `bugfix`.
 - **`revert_count`** — number of commits with `class=revert`.
@@ -50,15 +54,15 @@ production incidents, only fix/revert commits in git history, and a
 `bugfix` commit class is a weak proxy for "this caused a production
 failure." Report it as "worth investigating," never as a reliability
 metric. If you want something closer to a real, attribution-segmented
-Change Failure Rate, use `incident_count` below, which requires explicitly
-marking a commit as incident-linked rather than inferring it from class
-alone.
+Change Failure Rate, use the incident rate by attribution below, which
+requires explicitly marking a commit as incident-linked rather than
+inferring it from class alone.
 
 ## Project-level (from `ai-codekeep report`)
 
 - **Project AI share** — total-lines-weighted average of every tracked
-  file's `ai_share`. Reported, but deliberately shown *below* the hotspot
-  list in output — it's the least actionable number in the report.
+  file's `ai_share`. Reported, but deliberately printed last, after the
+  hotspot list — it's the least actionable number in the report.
 - **Hotspot count** — files with `risk_score >= 0.3` (see
   `HOTSPOT_THRESHOLD` in `scripts/ledger.mjs`).
 - **Unreviewed AI debt** — files where `last_touched_by == "ai"` and every
@@ -71,6 +75,25 @@ alone.
   human-authored commits. Omitted from the report entirely until at least
   one commit has ever been marked incident-linked, so it never shows a
   misleading 0%/0% when the field simply isn't in use yet.
+- **Inferred commits** — with `infer on`, how many commits were counted from
+  another tool's AI disclosure rather than an explicit `ai=` attestation.
+  Shown whenever non-zero, so assumed shares are never mistaken for measured
+  ones.
+
+## Range-level (from `report --range A..B`)
+
+What one branch or range of commits did — the merge summary. Computed from
+the same ledger: each touched file's "before" is that file recomputed
+without the range's commits, so the comparison is exact.
+
+- **AI share of changes** — line-weighted AI share of just the range's
+  changes.
+- **Fixes / fixes of AI-authored code** — commits in the range classed
+  `bugfix*` / `bugfix-of-ai-code`.
+- **New hotspots** — files whose risk crossed the threshold because of this
+  range; **worsened hotspots** — files already over it whose risk rose.
+- **Commits not in ledger** — range commits not ingested yet; run `update`
+  first when this is non-zero.
 
 ## Change-level
 
@@ -105,4 +128,5 @@ policy line for contributors, not a technical safeguard for teams.
   for why this is a weak proxy on its own; it's only used here as a
   *weighting* factor, never reported by itself.
 - Style-based AI detection on code with no attribution history. If
-  `confidence` is `unknown`, it stays `unknown`.
+  `confidence` is `unknown`, it stays `unknown`. (Inference reads what tools
+  *declare* in commit metadata, never what the code looks like.)

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires git and Node.js 18+. Works with any agent that supports Agent Skills.
 metadata:
   author: FiSSel72
-  version: "0.2.0"
+  version: "0.3.0"
   repository: https://github.com/FiSSel72/ai-codekeep
 ---
 
@@ -26,9 +26,10 @@ from the repository root:
 node <this-skill's-directory>/scripts/ledger.mjs <command>
 ```
 
-If an `ai-codekeep` command is already on PATH (Claude Code plugin installs
-and npm installs provide one), `ai-codekeep <command>` is equivalent. Commands:
-`status`, `mode`, `ask-for-message`, `update`, `report`, `hook`, `export`.
+If an `ai-codekeep` command is already on PATH (the npm package and the
+Claude Code plugin provide one), `ai-codekeep <command>` is equivalent.
+Commands: `status`, `mode`, `ask-for-message`, `infer`, `update`, `report`,
+`hook`, `export`.
 Run it with no arguments for usage.
 
 ## Principles
@@ -45,7 +46,10 @@ Run it with no arguments for usage.
    inline provenance comments rot and clutter diffs faster than they help.
 2. **Self-attestation, not detection.** Never try to *guess* whether existing
    code was AI-written by its style. Only record attribution for changes you
-   yourself are making this session.
+   yourself are making this session. The one exception is opt-in and works
+   from declarations, never from code: with `infer on`, the CLI counts
+   commits that other tools disclosed as AI-assisted (see "When asked
+   about it").
 3. **Never fabricate a reason.** A change's reason is either inferred from a
    linked issue/PR/failing test, taken from the user's own words, or asked
    for explicitly. Do not invent plausible-sounding justifications.
@@ -83,6 +87,11 @@ Run it with no arguments for usage.
      Ai-Codekeep-Ledger: ai=82;class=bugfix-of-ai-code;incident=false
      Change-Reason: fix null-deref reported in issue #412
      ```
+     At `audit`, also add `model=` with your own model id in `provider/model`
+     form (e.g. `openai/gpt-5`, `google/gemini-3-pro`, `anthropic/claude-opus-5-5`).
+     Your own explicit trailer always takes precedence over anything the CLI
+     could infer, so write it even if your harness already adds a co-author
+     line.
      Set `incident=true` only when the commit resolves a real production
      incident, never for routine bugfixes — it feeds an incident-rate metric
      that is only meaningful if used honestly.
@@ -103,16 +112,16 @@ to do.
 ## On merge
 
 If mode is `standard` or higher and you are performing the merge yourself,
-run `report --range <base>..<head>` and write its summary (AI-share delta,
-new or worsened hotspots, net fixes of AI-authored code since the branch
-point) into the merge commit body. At `standard`/`verbose` this is
+run `update`, then `report --range <base>..<head>`, and write its summary
+(AI share of the branch's changes, new or worsened hotspots, fixes of
+AI-authored code) into the merge commit body. At `standard`/`verbose` this is
 informational: name any new hotspot, but don't block. At `audit`, a newly
 created hotspot is a gate: stop and confirm with the user before merging.
 
 ## When asked about it
 
-- **Status:** run `status` and summarize mode, ask-for-message, and tracked
-  file count in a sentence or two. If the repo isn't enabled, say so and
+- **Status:** run `status` and summarize mode, ask-for-message, inference,
+  and tracked file count in a sentence or two. If the repo isn't enabled, say so and
   offer to enable it.
 - **Enable or change verbosity:** run `mode <off|minimal|standard|verbose|audit>`
   rather than editing JSON. Explain what changes at the new level, using
@@ -122,7 +131,16 @@ created hotspot is a gate: stop and confirm with the user before merging.
 - **Message authorship:** `ask-for-message <on|off>` toggles whether you ask
   the user for commit messages instead of drafting them (no argument prints
   the setting).
-- **Report:** run `report` (`--json` for raw data, `--top N` to limit). Lead
+- **Inference from other tools' disclosures:** `infer <on|off>` (off by
+  default). When on, a commit without an `ai=` trailer still counts as
+  AI-assisted if an AI agent is its author or it carries `Assisted-by:` or
+  an AI `Co-authored-by:` — covering tools and models that don't follow this
+  skill. Mention that shares for those are assumptions (agent-authored 100%,
+  assisted 50%) and that `report` says how many commits rely on them.
+  `infer list` shows the built-in vendor identities; `infer add <regex>`
+  covers an in-house bot or a tool missing from the list.
+- **Report:** run `report` (`--json` for raw data, `--top N` to limit,
+  `--range A..B` for what one branch or range changed). Lead
   with the risk-sorted hotspot list and any unreviewed AI debt; the aggregate
   percentage is the least useful number in it. Metric definitions are in
   [references/METRICS.md](references/METRICS.md).

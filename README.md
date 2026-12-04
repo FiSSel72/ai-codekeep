@@ -2,9 +2,9 @@
 
 Attribution without a feedback loop is just trivia. Plenty of tools will
 tell you "62% of this repo is AI-written." ai-codekeep exists to tell you
-*which* 62% is actually costing you rework — and to let an agent (Claude
-Code, or anything else with a skills/instructions mechanism) manage that
-tracking itself, at a verbosity level you choose.
+*which* 62% is actually costing you rework — and to let your coding agent,
+whichever model or vendor it comes from, manage that tracking itself at a
+verbosity level you choose.
 
 ## Why ai-codekeep
 
@@ -100,8 +100,9 @@ The whole CLI is `skills/ai-codekeep/scripts/ledger.mjs` (also available as
 ai-codekeep status
 ai-codekeep mode <off|minimal|standard|verbose|audit>
 ai-codekeep ask-for-message <on|off>
+ai-codekeep infer [on|off|list|add <regex>|remove <regex>]
 ai-codekeep update [--range A..B | --commit SHA | --rebuild]
-ai-codekeep report [--json] [--top N]
+ai-codekeep report [--json] [--top N] [--range A..B]
 ai-codekeep hook <install|uninstall|status>
 ai-codekeep export --agent-trace [--range A..B]
 ```
@@ -109,6 +110,26 @@ ai-codekeep export --agent-trace [--range A..B]
 `ask-for-message` (default off) makes the agent ask you for the commit
 subject/body and use it verbatim instead of drafting one itself — the
 trailer still gets appended either way.
+
+## Any model, any vendor
+
+ai-codekeep doesn't depend on any one model or agent. It picks up AI
+involvement at three levels, from most to least precise:
+
+1. **Agents that follow the skill** — any model in any agent that supports
+   Agent Skills writes an explicit `ai=` share and a change reason with
+   every commit.
+2. **Tools that only disclose** — with `infer on` (off by default), commits
+   without that trailer still count as AI-assisted when another tool has
+   declared it: an AI agent as the commit author (cloud agents like Copilot's
+   coding agent, Jules, Devin, and Codex commit under their own identity),
+   an `Assisted-by:` trailer, or an AI identity in `Co-authored-by:`. The
+   identity list covers 20+ vendors and is extendable with `infer add`.
+   Shares for these are documented assumptions, and reports say how many
+   commits rest on them.
+3. **Everything else** — the post-commit hook ingests every commit whoever
+   makes it. Inline autocomplete that leaves no trace in git can't be
+   attributed by any tool, this one included.
 
 ## Standards and interop
 
@@ -119,8 +140,17 @@ trailer still gets appended either way.
   attribution as Agent Trace records, the open format backed by Cursor,
   Cognition, git-ai, and others. Mapping in [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#export-agent-trace).
 - **git-ai / whogitit notes** — read automatically when present.
-- **Other trailers** — ai-codekeep's trailers are additive; it never removes
+- **Other tools' AI disclosures** — ai-codekeep never removes the
   `Co-authored-by:` or `Assisted-by:` lines your agent or project policy adds.
+  With `infer on` it can also *count* them (see "Any model, any vendor"
+  above).
+
+## Development
+
+`npm test` runs the end-to-end suite (Node's built-in test runner, no
+dependencies); CI runs it on Linux, macOS, and Windows. See
+[CONTRIBUTING.md](CONTRIBUTING.md) and, for AI agents working on this repo,
+[AGENTS.md](AGENTS.md). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
