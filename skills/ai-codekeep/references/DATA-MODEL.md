@@ -1,8 +1,8 @@
 # Data model
 
 The real record is the commit history. Each commit carries an
-`Ai-Codekeep-Ledger` trailer (and sometimes git-ai or whogitit notes), and
-those travel with the commit wherever it goes. Git already knows how to merge,
+`Ai-Codekeep-Ledger` trailer, an attest note, or both (and sometimes git-ai or
+whogitit notes), and those travel with the commit. Git already knows how to merge,
 rebase, push, and clone commits, so nothing ai-codekeep stores can drift out of
 sync with them. Everything it stores is built from them.
 
@@ -50,14 +50,21 @@ is committed, every clone uses the same rules and builds the same ledger.
 
 ```json
 {
-  "schema": 2,
+  "schema": 4,
   "last_processed": "369add62ba9fd676e0d21c8317cfe7ce949e69b6",
   "processed": [
     "1c0ffee4a1b2c3d4e5f60718293a4b5c6d7e8f90",
     "369add62ba9fd676e0d21c8317cfe7ce949e69b6"
+  ],
+  "renames": [
+    { "from": "bin/ledger.mjs", "to": "scripts/ledger.mjs", "at": 1751500000 }
   ]
 }
 ```
+
+`renames` lists every rename seen in history. Each update re-applies them in
+date order, which keeps a file's history in one place even when older
+commits on the old path arrive later, for example from a merge.
 
 `processed` lists every commit that has been added to the ledger. This is what
 makes `update` safe to run more than once: a commit that's already in the
@@ -79,9 +86,12 @@ automatically, even a `--commit` run. Upgrading never needs a manual step.
 
 ## `.ai-codekeep/ledger.json`
 
-There's one entry per file, keyed by its path from the repo root. Renamed
-files continue under their new path. Each item in `history` is one commit that
-touched the file, with:
+There's one entry per file, keyed by its path from the repo root. A renamed
+file keeps its whole history under its current path. A deleted file keeps its
+entry, marked `"deleted": true`, so its fixes and incidents still count
+towards the project's incident rate, but it's left out of everything else in
+the report. Re-creating the file brings it back. Each item in `history` is one
+commit that touched the file, with:
 
 - `at`: the commit date (committer date, Unix seconds)
 - `lines`: how many lines changed
@@ -99,7 +109,8 @@ commits, gives exactly the same result as `update --rebuild`.
 `ai_share` is the average share across all entries, weighted by lines
 changed. `last_ai_commit_at` is the date of the newest AI-written entry.
 `report` works out `days_since_ai_touch` from it when you run it, rather than
-storing a number that would go stale:
+storing a number that would go stale. The risk score isn't stored either, for
+the same reason (see METRICS.md):
 
 ```json
 {
@@ -112,7 +123,6 @@ storing a number that would go stale:
     "fix_count": 1,
     "revert_count": 0,
     "incident_count": 1,
-    "risk_score": 0.13,
     "history": [
       { "commit": "a1b2c3d", "at": 1751400000, "lines": 160, "share": 0.82, "author": "ai", "source": "trailer", "class": "feature", "incident": false, "reason": "initial implementation" },
       { "commit": "d4e5f6a", "at": 1751500000, "lines": 24, "share": 0, "author": "human", "source": "trailer", "class": "bugfix-of-ai-code", "incident": true, "reason": "fix race condition (issue #88)" }
@@ -155,6 +165,61 @@ add lines.
 `Change-Reason` is plain text on its own line, not part of the compact trailer.
 A reason is meant to be read by people, not parsed, so it stays as an ordinary
 sentence.
+
+**Squash merges.** A squash merge pastes every commit message of a branch into
+one, so a single commit can carry several trailers. They're combined: the
+shares are averaged (the sizes of the squashed commits aren't known), the most
+significant class is kept (`bugfix-of-ai-code`, then `bugfix`, `revert`,
+`feature`, `refactor`), an incident in any of them counts, and the reasons are
+joined. If the average isn't precise enough, attest the squashed commit.
+
+## Attest notes
+
+`attest` records attribution after a commit exists, in a git note under
+`refs/notes/ai-codekeep`, without changing the commit message. Use it when the
+trailer can't go in the message (someone else commits, or the project allows
+no trailers), to give each file its own share, or to correct a commit.
+
+```
+ai-codekeep attest HEAD --file src/parser.ts=100 --file src/cli.ts=20 --class feature --reason "new parser"
+```
+
+The note is a small JSON object:
+
+```json
+{ "files": { "src/parser.ts": 100, "src/cli.ts": 20 }, "class": "feature", "reason": "new parser", "by": "ai-codekeep 0.4.0" }
+```
+
+| Field | Meaning |
+|---|---|
+| `ai` | Share for the whole commit, 0 to 100. Used for files not listed in `files`. |
+| `files` | Share per file, 0 to 100, keyed by path at that commit. |
+| `class`, `incident`, `reason`, `model` | Same meaning as in the trailer. When set, they replace the trailer's values. |
+| `by` | The ai-codekeep version that wrote the note. |
+
+`attest` checks its input before writing: files must be part of the commit,
+shares must be 0 to 100, and an existing note is only replaced with `--force`.
+The local ledger is updated straight away.
+
+The order of precedence for a file's share, most precise first:
+
+1. git-ai or whogitit line-level notes (recorded mechanically)
+2. the attest note's value for that file
+3. the attest note's `ai` value
+4. the `ai=` trailer
+5. inference, if it's on (an explicit trailer or note always turns it off)
+
+**Sharing notes.** git doesn't push or fetch notes by default, so attest notes
+stay on one machine until you share them. `ai-codekeep notes push [remote]`
+sends them, and `ai-codekeep notes pull [remote]` fetches and merges them.
+Notes added on either side are all kept. If both sides changed the note on
+the same commit, the local one wins. A pull rebuilds the local ledger.
+
+**Rewrites.** The first `attest` adds `refs/notes/ai-codekeep` to the repo's
+`notes.rewriteRef` setting, so notes follow their commits through
+`commit --amend` and `rebase`. A squash merge done on GitHub doesn't carry
+notes, so the squashed commit falls back to its trailers. That's one reason
+the trailer stays the default record and notes add precision on top.
 
 ## Interop with git-ai / whogitit
 

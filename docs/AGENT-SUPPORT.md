@@ -29,10 +29,11 @@ agent's usual way of mentioning a skill.
 | Feature | Needs an agent following SKILL.md? |
 |---|---|
 | Writing the `Ai-Codekeep-Ledger` trailer with a real `ai=` share | Yes. Only whoever wrote the change knows how much of it they wrote. |
+| Attesting a commit after the fact (`attest`) | Usually. The agent knows its share, but a person can run it too. |
 | Counting commits from tools that don't use the skill (`infer on`) | No. It reads the commit author and the `Assisted-by:` and `Co-authored-by:` lines. |
 | Asking for a change reason, `ask-for-message`, merge summaries, `audit` checks | Yes. |
 | Adding commits to the ledger | No. The git hook from `hook install` does it for every commit. |
-| `report`, `export --agent-trace`, `status` | No. These are plain CLI commands. |
+| `report`, `calibrate`, `export --agent-trace`, `status` | No. These are plain CLI commands. |
 
 The git hook is what makes this work with any vendor. Install it once per repo
 and the ledger stays current whichever agents, editors, or people are

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires git and Node.js 18+. Works with any agent that supports Agent Skills.
 metadata:
   author: FiSSel72
-  version: "0.3.0"
+  version: "0.4.0"
   repository: https://github.com/FiSSel72/ai-codekeep
 ---
 
@@ -28,8 +28,8 @@ node <this-skill's-folder>/scripts/ledger.mjs <command>
 
 If an `ai-codekeep` command is already on the PATH (the npm package and the
 Claude Code plugin provide one), `ai-codekeep <command>` does the same thing.
-The commands are `status`, `mode`, `ask-for-message`, `infer`, `update`,
-`report`, `hook`, and `export`. Run it with no arguments to see how to use
+The commands are `status`, `mode`, `ask-for-message`, `infer`, `attest`,
+`notes`, `update`, `report`, `calibrate`, `hook`, and `export`. Run it with no arguments to see how to use
 them.
 
 ## Principles
@@ -99,6 +99,27 @@ them.
    ledger. Running it twice does no harm, so it doesn't matter if the repo's
    git hook already did it.
 
+### When the trailer can't go in the message
+
+Sometimes you can't put the trailer in the commit message: the user commits
+themselves, the project doesn't allow trailers, or the commit already exists.
+Then record attribution after the commit with `attest`. It stores a git note
+and leaves the message alone:
+
+```
+attest HEAD --ai 82 --class bugfix-of-ai-code --reason "fix null-deref reported in issue #412"
+```
+
+Use `--file PATH=N` (repeatable) when files got different shares, for
+example `--file src/parser.ts=100 --file src/cli.ts=20`. Attest notes are more
+precise than the trailer, so prefer them whenever shares differ by file. If
+the user commits themselves, wait until they have, then attest that commit.
+`attest <commit> --show` prints an existing note, and `--force` replaces one.
+
+git doesn't share notes on its own. After attesting, remind the user that
+`notes push` sends them to the remote, and that teammates get them with
+`notes pull`. Don't push yourself unless the user asks.
+
 ### Other trailers
 
 Keep all trailers together in one block at the end of the message, so
@@ -146,6 +167,10 @@ merging.
   the list of risky files and any unreviewed AI debt. The overall percentage
   is the least useful number in it. The metrics are explained in
   [references/METRICS.md](references/METRICS.md).
+- **Is the risk score any good?** Run `calibrate`. It replays the repo's
+  history and reports how often flagged hotspots really needed a fix
+  afterwards, compared with files in general. Report the lift and say plainly
+  when there's too little history for the numbers to mean much.
 - **Export:** `export --agent-trace [--range A..B]` writes
   [Agent Trace](https://agent-trace.dev) records as JSON Lines, for tools
   that read that open attribution format.

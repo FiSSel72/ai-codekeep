@@ -18,7 +18,8 @@
   than a yes-or-no "unreviewed" flag.
 - **`confidence`**: how the share was determined. It's one of:
   - `"notes"`: from git-ai or whogitit line-level data
-  - `"self-attested"`: from an explicit `ai=` commit trailer
+  - `"self-attested"`: from an explicit `ai=` commit trailer or an attest
+    note
   - `"inferred"`: from another tool's AI disclosure, such as an AI commit
     author, `Assisted-by:`, or an AI `Co-authored-by:`. The share is an
     estimate, and this only happens with inference on. See DATA-MODEL.md.
@@ -30,25 +31,62 @@
 - **`incident_count`**: how many commits are marked `incident=true`. This is
   opt-in and separate from `fix_count`, which counts every bugfix whether or
   not it was tied to a real incident.
-- **`risk_score`**: see below.
+- **`risk_score`**, **`fix_pressure`**, **`rework`**: shown by `report` and
+  calculated when it runs. See below.
 
 ## Risk score
 
-This is a starting formula, meant to be tuned for each project.
+The risk score asks one question: is AI-written code in this file costing
+extra work right now? It's calculated when you run `report`, not stored,
+because the answer changes with time.
 
 ```
-churn_norm    = min(1, total_lines_seen / 200)
-fix_rate_norm = min(1, fix_count / 5)
-risk_score    = ai_share * churn_norm * fix_rate_norm
+risk = ai_share * (fix_pressure + rework) / 2
 ```
 
-A file only counts as a hotspot when it is both mostly AI-written and clearly
-costing rework. A file that's 100% AI-written but has never needed a fix
-scores low. A file that's 10% AI-written but changes all the time also scores
-low, because AI isn't what's driving the cost there. Only files that are both
-get flagged. The constants (200 lines, 5 fixes) are rough starting values that
-haven't been checked against real data yet. Adjust them once you have a few
-months of history.
+- **`fix_pressure`**: what share of the file's recent changes were fixes. A
+  `bugfix` counts 1, `bugfix-of-ai-code` and `revert` count 1.5, and an
+  incident adds 1 more. Older events count less: their weight halves every
+  90 days.
+- **`rework`**: how much of what AI wrote was changed again within 30 days.
+  This is the most direct sign that AI code didn't hold up. It fades with age
+  the same way.
+
+Both are smoothed with one extra, settled change, so a file with no recent
+activity drains towards zero instead of keeping old trouble forever. A file
+that's mostly AI-written but stable scores zero. A file that's human-written
+scores zero no matter how often it's fixed, because AI isn't what's driving
+the cost there.
+
+**Hotspots are relative.** Instead of a fixed cutoff, a hotspot is one of the
+riskiest 10% of files that have at least 3 commits, as long as it scores at
+least 0.1. Files with fewer commits aren't ranked, because there isn't enough
+to judge.
+
+All of these numbers (90 days, 30 days, the weights, 10%, 3 commits, 0.1) are
+starting guesses. They live in `RISK` and `FIX_WEIGHT` at the top of the risk
+section in `scripts/ledger.mjs`. Don't tune them by feel. Use `calibrate`.
+
+## Calibrate: does the score predict anything?
+
+```
+ai-codekeep calibrate [--horizon 90] [--step 30] [--json]
+```
+
+`calibrate` replays your history. Every `--step` days it scores each file as
+it stood on that date, flags the hotspots, and then checks which files really
+needed a fix (a `bugfix`, `revert`, or incident) within the next `--horizon`
+days. It reports:
+
+- how often flagged hotspots later needed a fix
+- how often any ranked file did (the baseline)
+- the lift, which is the first divided by the second
+
+A lift well above 1 means the score is pointing at real trouble. A lift near 1
+means it's no better than picking files at random. `calibrate` also runs the
+old formula from version 0.3 on the same history, so you can see whether a
+change to the model actually helped. It needs history with fixes marked in it
+(the `class` field), and with little history it says the numbers are noisy.
 
 ### How it relates to DORA's Change Failure Rate
 
@@ -66,8 +104,9 @@ incident.
 - **Project AI share**: the AI share across all tracked files, weighted by
   lines. It's printed last, after the list of risky files, because it's the
   least useful number in the report.
-- **Hotspot count**: files with `risk_score` of 0.3 or more
-  (`HOTSPOT_THRESHOLD` in `scripts/ledger.mjs`).
+- **Hotspots**: the riskiest 10% of files with 3 or more commits, as long as
+  they score at least 0.1 (see above). Deleted files are left out of this and
+  everything below except the incident rate.
 - **Unreviewed AI debt**: files where every commit so far was written by AI,
   meaning no person has touched them since they were added. The report also
   shows the oldest `days_since_ai_touch` among them, so "2 files" becomes "2
@@ -92,9 +131,9 @@ range's commits, so the comparison is exact.
   by lines.
 - **Fixes, and fixes of AI-written code**: commits in the range whose class
   starts with `bugfix`, and those marked `bugfix-of-ai-code`.
-- **New hotspots**: files whose risk crossed the threshold because of this
-  range. **Worsened hotspots**: files that were already over it and got
-  riskier.
+- **New hotspots**: files the range touched that are hotspots now but weren't
+  without the range's commits. **Worsened hotspots**: files that were already
+  hotspots and got riskier.
 - **Commits not in the ledger**: commits in the range that haven't been
   added yet. If this isn't zero, run `update` first.
 

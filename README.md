@@ -12,9 +12,9 @@ Most attribution tools stop at "who wrote this line." ai-codekeep also asks
 whether that line held up.
 
 - **It follows the outcome.** AI-written files are linked to the fixes,
-  reverts, and incidents that came after them. The report ranks files by
-  risk (`ai_share * churn * fix_rate`) instead of handing you one big
-  percentage.
+  reverts, rework, and incidents that came after them. The report ranks files
+  by risk instead of handing you one big percentage, and `calibrate` checks
+  against your own history whether that ranking actually predicts trouble.
 - **Nothing extra to install.** It's a skill plus a small Node script. No git
   extension, no background service, no binary.
 - **It stays out of the way.** Each commit gets at most two short trailer
@@ -77,10 +77,12 @@ full table is in [MODES.md](skills/ai-codekeep/references/MODES.md).
 ## Metrics
 
 For each file you get the AI share, how confident that number is, how many
-fixes and reverts it needed, and a risk score. The risk score is high only
-when a file is both mostly AI-written and costly to maintain, not just when
-AI wrote a lot of it. Full definitions are in
-[METRICS.md](skills/ai-codekeep/references/METRICS.md).
+fixes and reverts it needed, and a risk score. The risk score combines how
+much of the file AI wrote with how often it needed fixes lately and how much
+of the AI-written code was changed again within 30 days. Old trouble fades
+over time. A file that's mostly AI-written but stable scores zero. Hotspots
+are the riskiest 10% of files rather than anything over a fixed number. Full
+definitions are in [METRICS.md](skills/ai-codekeep/references/METRICS.md).
 
 ## What this is not
 
@@ -109,8 +111,11 @@ ai-codekeep status
 ai-codekeep mode <off|minimal|standard|verbose|audit>
 ai-codekeep ask-for-message <on|off>
 ai-codekeep infer [on|off|list|add <regex>|remove <regex>]
+ai-codekeep attest <commit> [--ai N] [--file PATH=N ...] [--class C] [--reason TEXT]
+ai-codekeep notes <push|pull> [remote]
 ai-codekeep update [--range A..B | --commit SHA | --rebuild]
 ai-codekeep report [--json] [--top N] [--range A..B]
+ai-codekeep calibrate [--horizon DAYS] [--step DAYS] [--json]
 ai-codekeep hook <install|uninstall|status>
 ai-codekeep export --agent-trace [--range A..B]
 ```
@@ -118,6 +123,12 @@ ai-codekeep export --agent-trace [--range A..B]
 `ask-for-message` is off by default. When it's on, the agent asks you for the
 commit message and uses your words exactly, instead of writing one itself.
 The trailer is added either way.
+
+`attest` records attribution after a commit already exists, as a git note,
+without touching the message. It's useful when you commit yourself and want
+to keep your messages clean, or when different files in one commit have
+different shares. Notes aren't shared by git automatically, so use
+`notes push` and `notes pull` to share them with your team.
 
 ## Any model, any vendor
 
@@ -164,11 +175,12 @@ repo should read [AGENTS.md](AGENTS.md). Release notes are in
 
 ## Status
 
-This is an early project. The risk score formula in particular is a starting
-point, not something tuned on real project data yet (see
-[METRICS.md](skills/ai-codekeep/references/METRICS.md#risk-score)). If you
-run it on a real repo, issues and PRs with what you learned are the most
-useful contribution right now.
+This is an early project. The risk score's constants are starting guesses,
+not values tuned on real project data yet (see
+[METRICS.md](skills/ai-codekeep/references/METRICS.md#risk-score)). Run
+`ai-codekeep calibrate` on a repo with some history to see how well the score
+predicts fixes there. Issues and PRs with what you find are the most useful
+contribution right now.
 
 ## License
 

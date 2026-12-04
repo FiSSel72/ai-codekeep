@@ -39,8 +39,10 @@ There's no build step and nothing to install.
   `node skills/ai-codekeep/scripts/ledger.mjs <command>`. Run it with no
   arguments to see the usage.
 - Run the tests with `npm test`. Each test creates a throwaway git repo in the
-  temp folder. Add a test for every bug fix and feature, and never run the
-  CLI against this repository itself.
+  temp folder. Add a test for every bug fix and feature, and never use this
+  repository as a test fixture.
+- This repo tracks itself with ai-codekeep (see `.ai-codekeep/config.json`),
+  so the CLI and its git hook do run here. Follow the skill when committing.
 - Check the Claude Code plugin files with `claude plugin validate .`
 
 ## Conventions

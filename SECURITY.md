@@ -3,7 +3,9 @@
 **No telemetry, no network calls, no accounts.** Everything ai-codekeep does
 is a local git command or a local file write. The only things that leave your
 machine are what git pushes: your commits, which carry the trailers, and
-`.ai-codekeep/config.json`. The local caches (`ledger.json` and `state.json`)
+`.ai-codekeep/config.json`. Attest notes only leave when you run
+`notes push`. Their reasons are free text, so the advice below applies to
+them too. The local caches (`ledger.json` and `state.json`)
 are ignored by git automatically and stay on your machine.
 
 **Change reasons are plain text.** The `Change-Reason` trailer and the

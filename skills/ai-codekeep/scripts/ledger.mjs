@@ -6,13 +6,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
 // Single compact trailer: the durable record that travels with each commit.
 // .ai-codekeep/ledger.json is only a local cache derived from these.
 const LEDGER_TRAILER = "Ai-Codekeep-Ledger";
 const REASON_TRAILER = "Change-Reason";
-const HOTSPOT_THRESHOLD = 0.3;
 
 function git(args, cwd) {
   return execFileSync("git", args, {
@@ -77,8 +76,8 @@ function ensureLocalIgnores(dir) {
 // collects the AI-disclosure trailers other tools write, which are only
 // used when inference is enabled.
 function parseTrailers(message) {
-  const fields = {};
-  let reason = null;
+  const ledgerTrailers = [];
+  const reasons = [];
   const assistedBy = [];
   const coAuthors = [];
   for (const line of message.split("\n")) {
@@ -87,20 +86,52 @@ function parseTrailers(message) {
     const key = match[1].toLowerCase();
     const value = match[2].trim();
     if (match[1] === LEDGER_TRAILER) {
+      const fields = {};
       for (const part of value.split(";")) {
         const eq = part.indexOf("=");
         if (eq === -1) continue;
         fields[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
       }
+      ledgerTrailers.push(fields);
     } else if (match[1] === REASON_TRAILER) {
-      reason = value;
+      reasons.push(value);
     } else if (key === "assisted-by") {
       assistedBy.push(value);
     } else if (key === "co-authored-by" || key === "generated-by") {
       coAuthors.push(value);
     }
   }
-  return { fields, reason, assistedBy, coAuthors };
+  return {
+    fields: combineTrailers(ledgerTrailers),
+    reason: [...new Set(reasons)].join("; ") || null,
+    assistedBy,
+    coAuthors,
+  };
+}
+
+// A squash merge pastes every commit message into one, so a single commit can
+// carry several ledger trailers. They're combined instead of letting the last
+// one win: shares are averaged (the sizes of the squashed commits aren't
+// known), the most significant class is kept, and an incident in any of them
+// counts. An attest note gives exact numbers when that matters.
+const CLASS_PRIORITY = ["bugfix-of-ai-code", "bugfix", "revert", "feature", "refactor"];
+
+function combineTrailers(list) {
+  if (list.length <= 1) return list[0] || {};
+  const combined = {};
+  const shares = list
+    .map((f) => Number(String(f.ai ?? "").replace(/%$/, "")))
+    .filter((n, i) => list[i].ai != null && Number.isFinite(n) && n >= 0 && n <= 100);
+  if (shares.length) combined.ai = String(Math.round((shares.reduce((a, b) => a + b, 0) / shares.length) * 10) / 10);
+  const classes = list.map((f) => f.class).filter(Boolean);
+  const best = CLASS_PRIORITY.find((c) => classes.includes(c));
+  if (best) combined.class = best;
+  if (list.some((f) => f.incident === "true")) combined.incident = "true";
+  for (const key of ["model", "session"]) {
+    const found = list.find((f) => f[key]);
+    if (found) combined[key] = found[key];
+  }
+  return combined;
 }
 
 // --- Inference from other tools' AI disclosures (opt-in) --------------------
@@ -167,41 +198,113 @@ function parseShare(value, sha) {
   return n / 100;
 }
 
-// Everything about one commit's attribution, shared by update and export so
-// the two can never disagree.
-function commitAttribution(sha, info, matchers, root) {
-  const trailers = parseTrailers(info.message);
-  const trailerShare = parseShare(trailers.fields.ai, sha);
+// --- git notes ---------------------------------------------------------------
+// Three notes refs can carry attribution: our own (written by `attest`), and
+// git-ai's and whogitit's line-level notes. Each ref is listed once per run;
+// spawning git once per commit just to find out there's no note was most of
+// the cost of a backfill.
+
+const OWN_NOTES = "ai-codekeep"; // refs/notes/ai-codekeep
+const CLASSES = ["feature", "refactor", "bugfix", "bugfix-of-ai-code", "revert"];
+
+function notesIndex(ref, root) {
+  const index = new Map();
+  let out = "";
+  try {
+    out = git(["notes", `--ref=${ref}`, "list"], root);
+  } catch {
+    return index; // no such notes ref
+  }
+  for (const line of out.split("\n")) {
+    const [blob, commit] = line.trim().split(" ");
+    if (blob && commit) index.set(commit, blob);
+  }
+  return index;
+}
+
+function readIndexedNote(index, sha, root) {
+  const blob = index.get(sha);
+  if (!blob) return null;
+  const raw = git(["cat-file", "-p", blob], root);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { raw };
+  }
+}
+
+// Validates our own note (see DATA-MODEL.md). Anything malformed is dropped
+// with a warning rather than allowed to corrupt the ledger.
+function parseOwnNote(note, sha) {
+  if (!note || typeof note !== "object" || note.raw) {
+    if (note) console.error(`ai-codekeep: ignoring an unreadable ai-codekeep note on ${sha.slice(0, 7)}.`);
+    return null;
+  }
+  const own = {};
+  if (note.ai != null) own.ai = parseShare(note.ai, sha);
+  if (note.files && typeof note.files === "object") {
+    own.files = {};
+    for (const [file, value] of Object.entries(note.files)) {
+      const share = parseShare(value, sha);
+      if (share != null) own.files[file] = share;
+    }
+  }
+  if (CLASSES.includes(note.class)) own.class = note.class;
+  if (typeof note.incident === "boolean") own.incident = note.incident;
+  if (typeof note.reason === "string" && note.reason) own.reason = note.reason;
+  if (typeof note.model === "string" && note.model) own.model = note.model;
+  return own;
+}
+
+// Everything a run needs to attribute commits, built once.
+function attributionContext(root, cfg) {
   return {
-    fields: trailers.fields,
-    reason: trailers.reason,
-    notes: readNotes(sha, "ai", root) || readNotes(sha, "whogitit", root),
-    trailerShare,
-    // An explicit ai= attestation always wins over anything inferred.
-    inferred: trailerShare == null ? inferAttribution(info, trailers, matchers) : null,
+    root,
+    matchers: identityMatchers(cfg),
+    notes: {
+      own: notesIndex(OWN_NOTES, root),
+      gitAi: notesIndex("ai", root),
+      whogitit: notesIndex("whogitit", root),
+    },
   };
 }
 
-// Precedence: line-level notes > explicit ai= trailer > inferred > nothing.
-function fileAttribution(commit, filePath) {
-  const noteShare = notesFileShare(commit.notes, filePath);
-  if (noteShare != null) return { share: noteShare, source: "notes", confidence: "notes" };
-  if (commit.trailerShare != null) return { share: commit.trailerShare, source: "trailer", confidence: "self-attested" };
-  if (commit.inferred) return { share: commit.inferred.share, source: commit.inferred.source, confidence: "inferred" };
-  return { share: null, source: null, confidence: "unknown" };
+// Everything about one commit's attribution, shared by update and export so
+// the two can never disagree.
+function commitAttribution(sha, info, ctx) {
+  const trailers = parseTrailers(info.message);
+  const own = parseOwnNote(readIndexedNote(ctx.notes.own, sha, ctx.root), sha);
+  const trailerShare = parseShare(trailers.fields.ai, sha);
+  // An attest note adds to or corrects what the trailer said.
+  const fields = { ...trailers.fields };
+  if (own?.class) fields.class = own.class;
+  if (own?.incident != null) fields.incident = String(own.incident);
+  if (own?.model) fields.model = own.model;
+  const attested = own && (own.ai != null || (own.files && Object.keys(own.files).length > 0));
+  return {
+    fields,
+    reason: own?.reason ?? trailers.reason,
+    lineNotes:
+      readIndexedNote(ctx.notes.gitAi, sha, ctx.root) || readIndexedNote(ctx.notes.whogitit, sha, ctx.root),
+    own,
+    trailerShare,
+    // Anything explicit (a trailer or an attest note) wins over inference.
+    inferred: trailerShare == null && !attested ? inferAttribution(info, trailers, ctx.matchers) : null,
+  };
 }
 
-function readNotes(sha, ref, root) {
-  try {
-    const raw = git(["notes", `--ref=${ref}`, "show", sha], root);
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return { raw };
-    }
-  } catch {
-    return null;
-  }
+// Precedence, most precise first: line-level notes from git-ai or whogitit,
+// then our attest note (per file, then its commit-wide value), then the ai=
+// trailer, then inference.
+function fileAttribution(commit, filePath) {
+  const noteShare = notesFileShare(commit.lineNotes, filePath);
+  if (noteShare != null) return { share: noteShare, source: "notes" };
+  const own = commit.own;
+  if (own?.files?.[filePath] != null) return { share: own.files[filePath], source: "attested" };
+  if (own?.ai != null) return { share: own.ai, source: "attested" };
+  if (commit.trailerShare != null) return { share: commit.trailerShare, source: "trailer" };
+  if (commit.inferred) return { share: commit.inferred.share, source: commit.inferred.source };
+  return { share: null, source: null };
 }
 
 // Best-effort interop: git-ai / whogitit both publish per-line stats under
@@ -220,18 +323,19 @@ function notesFileShare(notes, filePath) {
   return null;
 }
 
-// --numstat shows a rename as "old => new" or "dir/{old => new}/file";
-// the ledger tracks the file under its new path.
-function renamedPath(p) {
-  if (!p.includes(" => ")) return p;
-  const braced = p.replace(/\{([^{}]*) => ([^{}]*)\}/, "$2");
-  if (braced !== p) return braced.replace(/\/{2,}/g, "/").replace(/^\//, "");
-  return p.split(" => ")[1];
+// --numstat shows a rename as "old => new" or "dir/{old => new}/file".
+function parseRename(p) {
+  if (!p.includes(" => ")) return { from: null, to: p };
+  const tidy = (s) => s.replace(/\/{2,}/g, "/").replace(/^\//, "");
+  const m = p.match(/^(.*)\{([^{}]*) => ([^{}]*)\}(.*)$/);
+  if (m) return { from: tidy(m[1] + m[2] + m[4]), to: tidy(m[1] + m[3] + m[4]) };
+  const [from, to] = p.split(" => ");
+  return { from, to };
 }
 
 function getCommitInfo(sha, root) {
   const raw = git(
-    ["-c", "core.quotePath=false", "show", "--numstat", "--format=%H %at %ct%n%an <%ae>%n%B%x00", sha],
+    ["-c", "core.quotePath=false", "show", "-M", "--numstat", "--summary", "--format=%H %at %ct%n%an <%ae>%n%B%x00", sha],
     root
   );
   const firstNewline = raw.indexOf("\n");
@@ -243,15 +347,25 @@ function getCommitInfo(sha, root) {
   const message = rest.slice(0, sepIndex).trim();
   const numstatBlock = rest.slice(sepIndex + 1).trim();
   const files = [];
+  const renames = [];
+  const deletedPaths = new Set();
   if (numstatBlock) {
     for (const line of numstatBlock.split("\n")) {
       const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
-      if (!m) continue;
-      const added = m[1] === "-" ? 0 : parseInt(m[1], 10);
-      const deleted = m[2] === "-" ? 0 : parseInt(m[2], 10);
-      files.push({ path: renamedPath(m[3]), added, deleted, total: added + deleted });
+      if (m) {
+        const added = m[1] === "-" ? 0 : parseInt(m[1], 10);
+        const deleted = m[2] === "-" ? 0 : parseInt(m[2], 10);
+        const { from, to } = parseRename(m[3]);
+        files.push({ path: to, added, deleted, total: added + deleted });
+        if (from) renames.push({ from, to });
+        continue;
+      }
+      // --summary lines, such as " delete mode 100644 src/old.js"
+      const d = line.match(/^\s*delete mode \d+ (.+)$/);
+      if (d) deletedPaths.add(d[1]);
     }
   }
+  for (const f of files) if (deletedPaths.has(f.path)) f.fileDeleted = true;
   return {
     sha: head,
     timestamp: parseInt(atStr, 10), // author date: when the change was written
@@ -259,6 +373,7 @@ function getCommitInfo(sha, root) {
     author,
     message,
     files,
+    renames,
   };
 }
 
@@ -293,10 +408,11 @@ function commitList(root, range, commit, state) {
 }
 
 // Bump when the cache layout changes; an older cache is rebuilt automatically.
-const CACHE_SCHEMA = 2;
+const CACHE_SCHEMA = 4;
 
 const CONFIDENCE_BY_SOURCE = {
   notes: "notes",
+  attested: "self-attested",
   trailer: "self-attested",
   "agent-author": "inferred",
   "assisted-by": "inferred",
@@ -332,13 +448,171 @@ function recomputeEntry(history) {
     fix_count: history.filter((h) => h.class?.startsWith("bugfix")).length,
     revert_count: history.filter((h) => h.class === "revert").length,
     incident_count: history.filter((h) => h.incident).length,
-    risk_score: 0,
     history,
   };
-  const churnNorm = Math.min(1, entry.total_lines_seen / 200);
-  const fixRateNorm = Math.min(1, entry.fix_count / 5);
-  entry.risk_score = Math.round(entry.ai_share * churnNorm * fixRateNorm * 100) / 100;
+  // The newest commit deleted the file. Its history still counts towards the
+  // project's incident rate, but it's no longer part of the current code.
+  if (history.length && history[history.length - 1].deleted) entry.deleted = true;
   return entry;
+}
+
+// --- risk -------------------------------------------------------------------
+// Risk is worked out when a report runs, not stored, because it depends on
+// *when* you ask: old trouble fades. That also lets `calibrate` score files as
+// they stood on any past date and check what happened next.
+//
+// Every constant here is a starting guess. `calibrate` measures how well the
+// score predicts real fixes, so they can be tuned on data instead.
+const RISK = {
+  halfLifeDays: 90, // an event counts half as much for every 90 days of age
+  reworkWindowDays: 30, // changes within 30 days of an AI commit count as rework
+  minCommits: 3, // files with fewer commits aren't ranked: too little to go on
+  topShare: 0.1, // hotspots are the top 10% of ranked files...
+  minRisk: 0.1, // ...that also score at least this much
+};
+// How much each kind of commit says "this file needed fixing".
+const FIX_WEIGHT = { bugfix: 1, "bugfix-of-ai-code": 1.5, revert: 1.5 };
+const DAY = 86400;
+
+function byTime(a, b) {
+  return a.at - b.at || (a.commit < b.commit ? -1 : a.commit > b.commit ? 1 : 0);
+}
+
+// Scores one file as it stood at time `when` (Unix seconds).
+//   ai_share     how much of the file AI wrote, weighted by lines changed
+//   fix_pressure what share of its recent changes were fixes or reverts
+//                (incidents count extra), with older events fading
+//   rework       how much of what AI wrote was changed again within 30 days
+//   risk         ai_share * the average of fix_pressure and rework
+function riskAt(history, when) {
+  const events = history.filter((h) => h.at <= when).sort(byTime);
+  const empty = { risk: 0, ai_share: 0, fix_pressure: 0, rework: 0, commits: events.length };
+  if (!events.length) return empty;
+  const fade = (at) => Math.pow(0.5, (when - at) / (RISK.halfLifeDays * DAY));
+
+  let lines = 0;
+  let weighted = 0;
+  let fixWeight = 0;
+  let changeWeight = 0;
+  for (const h of events) {
+    lines += h.lines;
+    weighted += (h.share ?? 0) * h.lines;
+    const f = fade(h.at);
+    changeWeight += f;
+    fixWeight += ((FIX_WEIGHT[h.class] || 0) + (h.incident ? 1 : 0)) * f;
+  }
+
+  let aiCommits = 0;
+  let reworked = 0;
+  for (let i = 0; i < events.length; i++) {
+    const h = events[i];
+    const share = h.share ?? 0;
+    if (share <= 0 || h.lines === 0) continue;
+    let later = 0;
+    for (let j = i + 1; j < events.length && events[j].at - h.at <= RISK.reworkWindowDays * DAY; j++) {
+      later += events[j].lines;
+    }
+    const w = share * fade(h.at);
+    aiCommits += w;
+    reworked += Math.min(1, later / h.lines) * w;
+  }
+
+  // Both ratios get one extra, settled change in the denominator. With lots
+  // of recent activity it hardly matters. With none, it lets old trouble
+  // drain away instead of keeping the same ratio forever as everything fades
+  // together.
+  const aiShare = lines ? weighted / lines : 0;
+  const fixPressure = Math.min(1, fixWeight / (changeWeight + 1));
+  const rework = reworked / (aiCommits + 1);
+  const round = (n) => Math.round(n * 100) / 100;
+  return {
+    risk: round(aiShare * (fixPressure + rework) / 2),
+    ai_share: aiShare,
+    fix_pressure: round(fixPressure),
+    rework: round(rework),
+    commits: events.length,
+  };
+}
+
+// The 0.1-0.3 score, kept only so `calibrate` can compare old against new.
+function riskV1At(history, when) {
+  const events = history.filter((h) => h.at <= when);
+  const lines = events.reduce((s, h) => s + h.lines, 0);
+  const aiShare = lines ? events.reduce((s, h) => s + (h.share ?? 0) * h.lines, 0) / lines : 0;
+  const fixes = events.filter((h) => h.class?.startsWith("bugfix")).length;
+  return aiShare * Math.min(1, lines / 200) * Math.min(1, fixes / 5);
+}
+
+// Hotspots are relative to the rest of the repo: the riskiest 10% of files
+// with enough history to judge, as long as they clear a minimum score.
+function hotspotsOf(scored) {
+  const ranked = scored.filter((f) => f.commits >= RISK.minCommits);
+  const k = Math.max(1, Math.ceil(ranked.length * RISK.topShare));
+  return ranked
+    .filter((f) => f.risk >= RISK.minRisk)
+    .sort((a, b) => b.risk - a.risk)
+    .slice(0, k);
+}
+
+// Adds one commit's history entries to the ledger data. Returns the files it
+// touched (callers recompute those afterwards) and any renames it contained.
+function ingestCommit(sha, data, ctx) {
+  const info = getCommitInfo(sha, ctx.root);
+  const commit = commitAttribution(sha, info, ctx);
+  const { fields, reason } = commit;
+  const touched = [];
+  for (const f of info.files) {
+    if (f.total === 0 && !f.fileDeleted) continue;
+    // Never track ai-codekeep's own files. Measuring its own config would
+    // add noise to every report and make ledgers differ between clones,
+    // depending on when the commit that enabled tracking landed.
+    if (isOwnFile(f.path)) continue;
+    const { share, source } = fileAttribution(commit, f.path);
+    if (!data[f.path]) data[f.path] = { history: [] };
+    data[f.path].history.push({
+      commit: sha.slice(0, 7),
+      at: info.committedAt,
+      lines: f.total,
+      share,
+      // No attribution evidence counts as human: an untracked commit is
+      // never left inheriting whoever touched the file before it.
+      author: share != null && share >= 0.5 ? "ai" : "human",
+      source,
+      class: fields.class || null,
+      incident: fields.incident === "true",
+      reason,
+      ...(f.fileDeleted ? { deleted: true } : {}),
+    });
+    touched.push(f.path);
+  }
+  const renames = info.renames
+    .filter((r) => !isOwnFile(r.from) && !isOwnFile(r.to))
+    .map((r) => ({ ...r, at: info.committedAt }));
+  return { touched, renames };
+}
+
+// Keeps a file's history together across renames. Renames are stored and
+// re-applied in date order on every update, so history that arrives late, for
+// example from a merge, still ends up under the file's current name.
+function applyRenames(data, renames, touched) {
+  const ordered = [...renames].sort((a, b) => a.at - b.at || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  for (const { from, to, at } of ordered) {
+    const old = data[from];
+    if (!old) continue;
+    // Entries newer than the rename belong to a new file at the old path.
+    const moving = old.history.filter((h) => h.at <= at);
+    if (!moving.length) continue;
+    const staying = old.history.filter((h) => h.at > at);
+    if (!data[to]) data[to] = { history: [] };
+    data[to].history.push(...moving);
+    touched.add(to);
+    if (staying.length) {
+      old.history = staying;
+      touched.add(from);
+    } else {
+      delete data[from];
+    }
+  }
 }
 
 function cmdUpdate(root, args) {
@@ -384,40 +658,18 @@ function cmdUpdate(root, args) {
     return;
   }
   const data = fresh ? {} : loadJSON(ledger, {});
-  const matchers = identityMatchers(cfg);
+  const renames = state.renames || [];
+  const ctx = attributionContext(root, cfg);
   const touched = new Set();
 
   for (const sha of shas) {
-    const info = getCommitInfo(sha, root);
-    const commit = commitAttribution(sha, info, matchers, root);
-    const { fields, reason } = commit;
-
-    for (const f of info.files) {
-      if (f.total === 0) continue;
-      // Never track ai-codekeep's own files. Measuring its own config would
-      // add noise to every report and make ledgers differ between clones,
-      // depending on when the commit that enabled tracking landed.
-      if (isOwnFile(f.path)) continue;
-      const { share, source } = fileAttribution(commit, f.path);
-      if (!data[f.path]) data[f.path] = { history: [] };
-      data[f.path].history.push({
-        commit: sha.slice(0, 7),
-        at: info.committedAt,
-        lines: f.total,
-        share,
-        // No attribution evidence counts as human: an untracked commit is
-        // never left inheriting whoever touched the file before it.
-        author: share != null && share >= 0.5 ? "ai" : "human",
-        source,
-        class: fields.class || null,
-        incident: fields.incident === "true",
-        reason,
-      });
-      touched.add(f.path);
-    }
+    const result = ingestCommit(sha, data, ctx);
+    for (const file of result.touched) touched.add(file);
+    renames.push(...result.renames);
     processed.add(sha);
   }
-  for (const file of touched) data[file] = recomputeEntry(data[file].history);
+  applyRenames(data, renames, touched);
+  for (const file of touched) if (data[file]) data[file] = recomputeEntry(data[file].history);
 
   ensureLocalIgnores(dir);
   saveJSON(ledger, data);
@@ -425,7 +677,7 @@ function cmdUpdate(root, args) {
   // --commit/--range run only looked at the commits it was given, so letting
   // it jump last_processed to HEAD would make the next bare update silently
   // skip everything in between.
-  const newState = { ...state, schema: CACHE_SCHEMA, processed: [...processed] };
+  const newState = { ...state, schema: CACHE_SCHEMA, processed: [...processed], renames };
   if (!targeted) {
     newState.last_processed = git(["rev-parse", "HEAD"], root);
   }
@@ -452,8 +704,6 @@ function reportRange(root, data, range, asJson) {
   let weighted = 0;
   const fixCommits = new Set();
   const aiFixCommits = new Set();
-  const newHotspots = [];
-  const worsened = [];
   const touched = [];
   for (const [file, entry] of Object.entries(data)) {
     const mine = entry.history.filter((h) => inRange.has(h.commit));
@@ -465,11 +715,27 @@ function reportRange(root, data, range, asJson) {
       if (h.class?.startsWith("bugfix")) fixCommits.add(h.commit);
       if (h.class === "bugfix-of-ai-code") aiFixCommits.add(h.commit);
     }
-    const before = recomputeEntry(entry.history.filter((h) => !inRange.has(h.commit))).risk_score;
-    const after = entry.risk_score;
-    if (after < HOTSPOT_THRESHOLD) continue;
-    if (before < HOTSPOT_THRESHOLD) newHotspots.push({ file, before, after });
-    else if (after > before) worsened.push({ file, before, after });
+  }
+  // Hotspots are relative to the whole repo, so score every current file
+  // with and without the range's commits, then compare the two hotspot lists.
+  const now = Date.now() / 1000;
+  const live = Object.entries(data).filter(([, e]) => !e.deleted);
+  const scoresAfter = live.map(([file, e]) => ({ file, ...riskAt(e.history, now) }));
+  const scoresBefore = live.map(([file, e]) => ({
+    file,
+    ...riskAt(e.history.filter((h) => !inRange.has(h.commit)), now),
+  }));
+  const hotAfter = hotspotsOf(scoresAfter);
+  const hotBefore = new Map(hotspotsOf(scoresBefore).map((f) => [f.file, f]));
+  const riskBefore = new Map(scoresBefore.map((f) => [f.file, f.risk]));
+  const touchedSet = new Set(touched);
+  const newHotspots = [];
+  const worsened = [];
+  for (const f of hotAfter) {
+    if (!touchedSet.has(f.file)) continue;
+    const before = riskBefore.get(f.file) ?? 0;
+    if (!hotBefore.has(f.file)) newHotspots.push({ file: f.file, before, after: f.risk });
+    else if (f.risk > before) worsened.push({ file: f.file, before, after: f.risk });
   }
   const summary = {
     range,
@@ -511,8 +777,16 @@ function cmdReport(root, args) {
   const data = loadJSON(ledger, {});
   const range = flag(args, "--range");
   if (range) return reportRange(root, data, range, args.includes("--json"));
-  const files = Object.entries(data).map(([file, e]) => ({ file, ...e }));
-  files.sort((a, b) => b.risk_score - a.risk_score);
+  const all = Object.entries(data).map(([file, e]) => ({ file, ...e }));
+  // Deleted files still count towards the incident rate, but everything about
+  // the current code (hotspots, AI share, unreviewed debt) leaves them out.
+  const files = all.filter((f) => !f.deleted);
+  const now = Date.now() / 1000;
+  for (const f of files) {
+    const r = riskAt(f.history, now);
+    Object.assign(f, { risk_score: r.risk, fix_pressure: r.fix_pressure, rework: r.rework });
+  }
+  files.sort((a, b) => b.risk_score - a.risk_score || (a.file < b.file ? -1 : 1));
 
   const topN = parseInt(flag(args, "--top") || "10", 10);
   const asJson = args.includes("--json");
@@ -520,7 +794,7 @@ function cmdReport(root, args) {
   const totalLines = files.reduce((s, f) => s + f.total_lines_seen, 0);
   const weightedAi = files.reduce((s, f) => s + f.ai_share * f.total_lines_seen, 0);
   const projectAiShare = totalLines ? weightedAi / totalLines : 0;
-  const hotspots = files.filter((f) => f.risk_score >= HOTSPOT_THRESHOLD);
+  const hotspots = hotspotsOf(files.map((f) => ({ file: f.file, risk: f.risk_score, commits: f.history.length })));
   const unreviewed = files.filter((f) => f.last_touched_by === "ai" && f.history.every((h) => h.author === "ai"));
 
   // Feedback-loop latency: how long AI-authored code has sat since the
@@ -545,7 +819,7 @@ function cmdReport(root, args) {
   // Until then it's left out instead of showing a misleading 0%.
   const commitsByAuthor = { ai: 0, human: 0 };
   const incidentsByAuthor = { ai: 0, human: 0 };
-  for (const f of files) {
+  for (const f of all) {
     for (const h of f.history) {
       if (h.author !== "ai" && h.author !== "human") continue;
       commitsByAuthor[h.author] += 1;
@@ -563,7 +837,7 @@ function cmdReport(root, args) {
   // How much of the picture rests on inference rather than explicit
   // attribution. Reported so nobody mistakes estimates for measurements.
   const inferredCommits = new Set();
-  for (const f of files) {
+  for (const f of all) {
     for (const h of f.history) if (INFERRED_SOURCES.has(h.source)) inferredCommits.add(h.commit);
   }
 
@@ -573,6 +847,7 @@ function cmdReport(root, args) {
         {
           project_ai_share: projectAiShare,
           hotspot_count: hotspots.length,
+          hotspots: hotspots.map((h) => h.file),
           unreviewed_ai_debt: unreviewed.length,
           unreviewed_ai_debt_oldest_days: oldestUnreviewedDays,
           incident_rate_by_attribution: incidentRate,
@@ -586,7 +861,10 @@ function cmdReport(root, args) {
     return;
   }
 
-  console.log(`Hotspots (risk >= ${HOTSPOT_THRESHOLD}): ${hotspots.length}`);
+  console.log(
+    `Hotspots: ${hotspots.length ? hotspots.map((h) => h.file).join(", ") : "none"}` +
+      ` (the riskiest ${RISK.topShare * 100}% of files with ${RISK.minCommits}+ commits, scoring at least ${RISK.minRisk})`
+  );
   console.log(
     `Unreviewed AI debt (never touched by a human): ${unreviewed.length}` +
       (oldestUnreviewedDays != null ? `, oldest ${oldestUnreviewedDays}d untouched` : "")
@@ -606,7 +884,7 @@ function cmdReport(root, args) {
   for (const f of files.slice(0, topN)) {
     const staleNote = f.days_since_ai_touch != null ? `, untouched ${f.days_since_ai_touch}d` : "";
     console.log(
-      `  ${f.risk_score.toFixed(2)}  ${f.file}  (ai ${(f.ai_share * 100).toFixed(0)}%, fixes ${f.fix_count}, last touched by ${f.last_touched_by}${staleNote})`
+      `  ${f.risk_score.toFixed(2)}  ${f.file}  (ai ${(f.ai_share * 100).toFixed(0)}%, fixes ${f.fix_count}, rework ${(f.rework * 100).toFixed(0)}%, last touched by ${f.last_touched_by}${staleNote})`
     );
   }
   // Deliberately last: the aggregate is the least actionable number here.
@@ -718,6 +996,7 @@ function cmdStatus(root) {
   console.log(`mode: ${cfg.mode}`);
   console.log(`ask-for-message: ${cfg.ask_for_commit_message ? "on" : "off"}`);
   console.log(`infer from other AI disclosures: ${cfg.infer_ai_identities ? "on" : "off"}`);
+  console.log(`attested commits: ${notesIndex(OWN_NOTES, root).size}`);
   console.log(`files tracked: ${Object.keys(data).length}`);
 }
 
@@ -873,11 +1152,11 @@ function cmdExport(root, args) {
   const range = flag(args, "--range");
   const out = git(range ? ["log", "--format=%H", "--reverse", range] : ["log", "--format=%H", "--reverse"], root);
   const shas = out ? out.split("\n") : [];
-  const matchers = identityMatchers(loadJSON(paths(root).config, {}));
+  const ctx = attributionContext(root, loadJSON(paths(root).config, {}));
 
   for (const sha of shas) {
     const info = getCommitInfo(sha, root);
-    const commit = commitAttribution(sha, info, matchers, root);
+    const commit = commitAttribution(sha, info, ctx);
     const { fields, reason, inferred } = commit;
 
     const files = [];
@@ -901,6 +1180,7 @@ function cmdExport(root, args) {
     if (fields.incident === "true") extra.incident = true;
     if (reason) extra.reason = reason;
     if (fields.session) extra.session = fields.session;
+    if (commit.own) extra.attested = true;
     if (inferred) {
       extra.inferred_from = inferred.source;
       extra.inferred_via = inferred.via;
@@ -908,6 +1188,302 @@ function cmdExport(root, args) {
     if (Object.keys(extra).length) record.metadata = { "ai-codekeep": extra };
     process.stdout.write(JSON.stringify(record) + "\n");
   }
+}
+
+// --- calibrate --------------------------------------------------------------
+// Checks whether the risk score predicts anything. It replays history: at a
+// series of past dates it scores every file as it stood then, flags the
+// hotspots, and checks which files really needed a fix in the months after.
+// If flagged files needed fixes no more often than files in general, the
+// score isn't telling you anything yet.
+
+function isFixEvent(h) {
+  return Boolean(h.class?.startsWith("bugfix") || h.class === "revert" || h.incident);
+}
+
+function cmdCalibrate(root, args) {
+  const { ledger, config } = paths(root);
+  if (!existsSync(ledger)) {
+    console.log(
+      existsSync(config)
+        ? 'ai-codekeep: there is no ledger yet. Run "update" first.'
+        : 'ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" to turn it on.'
+    );
+    return;
+  }
+  const horizonDays = Number(flag(args, "--horizon") ?? 90);
+  const stepDays = Number(flag(args, "--step") ?? 30);
+  if (!(horizonDays > 0) || !(stepDays > 0)) fail("calibrate: --horizon and --step must be positive numbers of days.");
+  const asJson = args.includes("--json");
+
+  const files = Object.entries(loadJSON(ledger, {})).map(([file, e]) => ({ file, history: [...e.history].sort(byTime) }));
+  let first = Infinity;
+  let last = -Infinity;
+  let fixesInHistory = 0;
+  for (const f of files) {
+    for (const h of f.history) {
+      first = Math.min(first, h.at);
+      last = Math.max(last, h.at);
+      if (isFixEvent(h)) fixesInHistory++;
+    }
+  }
+  const spanDays = Number.isFinite(first) ? Math.floor((last - first) / DAY) : 0;
+  const checkpoints = [];
+  for (let t = last - horizonDays * DAY; t > first; t -= stepDays * DAY) checkpoints.unshift(t);
+
+  const totals = { ranked: 0, rankedFixed: 0, v2Flagged: 0, v2Hits: 0, v1Flagged: 0, v1Hits: 0, used: 0 };
+  for (const t of checkpoints) {
+    const ranked = [];
+    for (const f of files) {
+      const past = f.history.filter((h) => h.at <= t);
+      if (past.length < RISK.minCommits || past[past.length - 1].deleted) continue;
+      ranked.push({
+        file: f.file,
+        risk: riskAt(past, t).risk,
+        v1: riskV1At(past, t),
+        commits: past.length,
+        fixedLater: f.history.some((h) => h.at > t && h.at <= t + horizonDays * DAY && isFixEvent(h)),
+      });
+    }
+    if (!ranked.length) continue;
+    totals.used++;
+    totals.ranked += ranked.length;
+    totals.rankedFixed += ranked.filter((f) => f.fixedLater).length;
+    // Both scores flag the same number of files, so they're compared fairly.
+    const k = Math.max(1, Math.ceil(ranked.length * RISK.topShare));
+    const v2 = hotspotsOf(ranked);
+    const v1 = ranked.filter((f) => f.v1 > 0).sort((a, b) => b.v1 - a.v1).slice(0, k);
+    totals.v2Flagged += v2.length;
+    totals.v2Hits += v2.filter((f) => f.fixedLater).length;
+    totals.v1Flagged += v1.length;
+    totals.v1Hits += v1.filter((f) => f.fixedLater).length;
+  }
+
+  const rate = (hits, n) => (n ? hits / n : null);
+  const baseline = rate(totals.rankedFixed, totals.ranked);
+  const v2Rate = rate(totals.v2Hits, totals.v2Flagged);
+  const v1Rate = rate(totals.v1Hits, totals.v1Flagged);
+  const lift = (r) => (r != null && baseline ? Math.round((r / baseline) * 100) / 100 : null);
+  const result = {
+    horizon_days: horizonDays,
+    step_days: stepDays,
+    history_days: spanDays,
+    fixes_in_history: fixesInHistory,
+    checkpoints: totals.used,
+    baseline_fix_rate: baseline,
+    current_score: { flagged: totals.v2Flagged, later_fixed: totals.v2Hits, fix_rate: v2Rate, lift: lift(v2Rate) },
+    old_score: { flagged: totals.v1Flagged, later_fixed: totals.v1Hits, fix_rate: v1Rate, lift: lift(v1Rate) },
+  };
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (!totals.used) {
+    console.log(
+      `ai-codekeep: not enough history to calibrate. It needs files with ${RISK.minCommits}+ commits and more than ` +
+        `${horizonDays} days between the first and last commit, and this ledger spans ${spanDays} days. ` +
+        "Try a shorter --horizon, or come back once there's more history."
+    );
+    return;
+  }
+  const pct = (r) => (r == null ? "n/a" : `${(r * 100).toFixed(0)}%`);
+  console.log(`Calibration: ${totals.used} checkpoint(s), every ${stepDays} days, each looking ${horizonDays} days ahead.`);
+  console.log(`  Ranked files per checkpoint: ${(totals.ranked / totals.used).toFixed(1)} on average.`);
+  console.log(
+    `  Hotspots that needed a fix within ${horizonDays} days: ${totals.v2Hits} of ${totals.v2Flagged} (${pct(v2Rate)}) with the current score, ` +
+      `${totals.v1Hits} of ${totals.v1Flagged} (${pct(v1Rate)}) with the old one.`
+  );
+  console.log(`  Any ranked file that needed a fix (the baseline): ${totals.rankedFixed} of ${totals.ranked} (${pct(baseline)}).`);
+  if (baseline) {
+    console.log(`  Lift over the baseline: ${lift(v2Rate) ?? "n/a"}x for the current score, ${lift(v1Rate) ?? "n/a"}x for the old one.`);
+  }
+  if (!fixesInHistory) {
+    console.log("  No commit in this history is marked as a fix, so there's nothing to predict yet.");
+  } else if (totals.v2Flagged < 10) {
+    console.log("  Fewer than 10 files were flagged in total, so these numbers are still noisy.");
+  }
+}
+
+// --- attest -----------------------------------------------------------------
+// Records attribution for a commit after it was made, in a git note, without
+// touching the commit message. It's for when the message can't carry the
+// trailer (someone else commits, or a project allows no trailers), for giving
+// each file its own share, and for correcting a commit's attribution.
+
+function fail(message) {
+  console.error(`ai-codekeep: ${message}`);
+  process.exit(1);
+}
+
+const ATTEST_USAGE =
+  "usage: attest <commit> [--ai N] [--file PATH=N ...] [--class C] [--incident] [--reason TEXT] [--model ID] [--force] | attest <commit> --show";
+
+function parseAttestArgs(args) {
+  const opts = { files: {} };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const value = () => {
+      if (i + 1 >= args.length) fail(`attest: ${arg} needs a value.`);
+      return args[++i];
+    };
+    if (arg === "--ai") opts.ai = value();
+    else if (arg === "--file") {
+      const pair = value();
+      const eq = pair.lastIndexOf("=");
+      if (eq <= 0) fail("attest: --file takes PATH=SHARE, for example --file src/app.js=80.");
+      opts.files[pair.slice(0, eq).replace(/\\/g, "/")] = pair.slice(eq + 1);
+    } else if (arg === "--class") opts.class = value();
+    else if (arg === "--reason") opts.reason = value();
+    else if (arg === "--model") opts.model = value();
+    else if (arg === "--incident") opts.incident = true;
+    else if (arg === "--force") opts.force = true;
+    else if (arg === "--show") opts.show = true;
+    else if (arg.startsWith("--")) fail(`attest: unknown option ${arg}.`);
+    else if (!opts.commit) opts.commit = arg;
+    else fail(`attest: unexpected argument ${arg}.`);
+  }
+  return opts;
+}
+
+function shareArg(value, what) {
+  const n = Number(String(value).replace(/%$/, ""));
+  if (!Number.isFinite(n) || n < 0 || n > 100) fail(`attest: ${what} must be a number from 0 to 100.`);
+  return n;
+}
+
+// git only carries notes through `commit --amend` and `rebase` for refs listed
+// in notes.rewriteRef, so make sure ours is one of them.
+function keepNotesThroughRewrites(root) {
+  const ref = `refs/notes/${OWN_NOTES}`;
+  let current = "";
+  try {
+    current = git(["config", "--get-all", "notes.rewriteRef"], root);
+  } catch {
+    // not set yet
+  }
+  if (!current.split("\n").includes(ref)) git(["config", "--add", "notes.rewriteRef", ref], root);
+}
+
+// Re-reads one commit after its attribution changed, so the ledger is right
+// straight away instead of after the next --rebuild. A commit that isn't in
+// the ledger yet is left for the next update to pick up.
+function reingest(root, cfg, sha) {
+  const { ledger, state: statePath } = paths(root);
+  const state = loadJSON(statePath, {});
+  if (!existsSync(ledger) || state.schema !== CACHE_SCHEMA || !(state.processed || []).includes(sha)) return;
+  const data = loadJSON(ledger, {});
+  const short = sha.slice(0, 7);
+  const touched = new Set();
+  for (const [file, entry] of Object.entries(data)) {
+    if (entry.history.some((h) => h.commit === short)) {
+      entry.history = entry.history.filter((h) => h.commit !== short);
+      touched.add(file);
+    }
+  }
+  for (const file of ingestCommit(sha, data, attributionContext(root, cfg)).touched) touched.add(file);
+  // The re-read entries land under the path the file had at that commit, so
+  // fold renamed paths back together.
+  applyRenames(data, state.renames || [], touched);
+  for (const file of touched) {
+    if (!data[file]) continue;
+    if (data[file].history.length) data[file] = recomputeEntry(data[file].history);
+    else delete data[file];
+  }
+  saveJSON(ledger, data);
+}
+
+function cmdAttest(root, args) {
+  const opts = parseAttestArgs(args);
+  if (!opts.commit) fail(ATTEST_USAGE);
+  const cfg = loadJSON(paths(root).config, null);
+  if (!cfg) fail('tracking isn\'t enabled in this repo. Run "mode standard" first.');
+  if (cfg.mode === "off") fail("mode is off, so nothing can be recorded.");
+  let sha;
+  try {
+    sha = git(["rev-parse", "--verify", `${opts.commit}^{commit}`], root);
+  } catch {
+    fail(`attest: ${opts.commit} is not a commit.`);
+  }
+  const short = sha.slice(0, 7);
+  const existing = notesIndex(OWN_NOTES, root).has(sha);
+
+  if (opts.show) {
+    console.log(existing ? git(["notes", `--ref=${OWN_NOTES}`, "show", sha], root) : `ai-codekeep: ${short} has no attest note.`);
+    return;
+  }
+  if (opts.ai == null && Object.keys(opts.files).length === 0) {
+    fail("attest: give --ai N, at least one --file PATH=N, or both.");
+  }
+  if (existing && !opts.force) {
+    fail(`attest: ${short} already has an attest note. Use --show to see it, or --force to replace it.`);
+  }
+
+  const note = {};
+  if (opts.ai != null) note.ai = shareArg(opts.ai, "--ai");
+  if (Object.keys(opts.files).length) {
+    const changed = new Set(getCommitInfo(sha, root).files.map((f) => f.path));
+    note.files = {};
+    for (const [file, value] of Object.entries(opts.files)) {
+      if (!changed.has(file)) fail(`attest: ${file} wasn't changed in ${short}. Changed files: ${[...changed].join(", ") || "none"}.`);
+      note.files[file] = shareArg(value, `--file ${file}`);
+    }
+  }
+  if (opts.class) {
+    if (!CLASSES.includes(opts.class)) fail(`attest: --class must be one of ${CLASSES.join(", ")}.`);
+    note.class = opts.class;
+  }
+  if (opts.incident) note.incident = true;
+  if (opts.reason) note.reason = opts.reason;
+  if (opts.model) note.model = opts.model;
+  note.by = `ai-codekeep ${VERSION}`;
+
+  git(["notes", `--ref=${OWN_NOTES}`, "add", "-f", "-m", JSON.stringify(note), sha], root);
+  keepNotesThroughRewrites(root);
+  reingest(root, cfg, sha);
+  console.log(`ai-codekeep: attested ${short}${existing ? ", replacing the previous note" : ""}.`);
+}
+
+// git doesn't push or fetch notes unless asked, so attest notes stay on one
+// machine until they're shared with these.
+function cmdNotes(root, args) {
+  const [action, remote = "origin"] = args;
+  const ref = `refs/notes/${OWN_NOTES}`;
+  if (action === "push") {
+    try {
+      git(["push", remote, ref], root);
+    } catch {
+      fail(`couldn't push attest notes to "${remote}". Check that the remote exists, that you can push to it, and that you have attested something.`);
+    }
+    console.log(`ai-codekeep: pushed attest notes to ${remote}.`);
+    return;
+  }
+  if (action === "pull") {
+    const incoming = `refs/notes/${OWN_NOTES}-incoming`;
+    try {
+      git(["fetch", remote, `+${ref}:${incoming}`], root);
+    } catch {
+      fail(`nothing to pull: "${remote}" has no attest notes yet, or can't be reached.`);
+    }
+    try {
+      // Notes added on either side are all kept. If both sides changed the
+      // note on the same commit, the local one wins.
+      git(["notes", `--ref=${OWN_NOTES}`, "merge", "-s", "ours", incoming], root);
+    } finally {
+      try {
+        git(["update-ref", "-d", incoming], root);
+      } catch {
+        // already gone
+      }
+    }
+    keepNotesThroughRewrites(root);
+    console.log(`ai-codekeep: pulled attest notes from ${remote}.`);
+    // New notes can change attribution of commits already in the ledger.
+    const cfg = loadJSON(paths(root).config, null);
+    if (cfg && cfg.mode !== "off" && existsSync(paths(root).ledger)) cmdUpdate(root, ["--rebuild"]);
+    return;
+  }
+  fail("usage: notes <push|pull> [remote]");
 }
 
 function flag(args, name) {
@@ -921,6 +1497,9 @@ const COMMANDS = {
   mode: cmdMode,
   "ask-for-message": cmdAskForMessage,
   infer: cmdInfer,
+  attest: cmdAttest,
+  calibrate: cmdCalibrate,
+  notes: cmdNotes,
   status: cmdStatus,
   hook: cmdHook,
   export: cmdExport,
@@ -939,9 +1518,12 @@ function main() {
     console.log("  mode [off|minimal|standard|verbose|audit]");
     console.log("  ask-for-message [on|off]");
     console.log("  infer [on|off|list|add <regex>|remove <regex>]   count Assisted-by / AI co-author / agent-authored commits");
+    console.log("  attest <commit> [--ai N] [--file PATH=N ...] [--class C] [--incident] [--reason TEXT] [--model ID] [--force] [--show]");
+    console.log("  notes <push|pull> [remote]   share attest notes (git doesn't by default)");
     console.log("  update [--range A..B | --commit SHA | --rebuild]");
     console.log("  report [--json] [--top N] [--range A..B]   --range: what a branch changed (merge summary)");
     console.log("  hook [install|uninstall|status]   post-commit hook, works with any agent");
+    console.log("  calibrate [--horizon DAYS] [--step DAYS] [--json]   check how well the risk score predicts fixes");
     console.log("  export --agent-trace [--range A..B]   Agent Trace JSON Lines on stdout");
     process.exit(sub && sub !== "help" && sub !== "--help" && sub !== "-h" ? 1 : 0);
   }

@@ -198,6 +198,80 @@ test("renamed files are tracked under their new path", (t) => {
   assert.ok(!paths.some((p) => p.includes("=>")), paths.join(", "));
 });
 
+test("a squash commit with several trailers combines them instead of keeping the last", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  commit(dir, "a.js", "x\n", [
+    "feat: squashed PR (#12)",
+    "",
+    "* feat: big ai feature",
+    "",
+    "Ai-Codekeep-Ledger: ai=100;class=feature",
+    "Change-Reason: new parser",
+    "",
+    "* fix: ai bug",
+    "",
+    "Ai-Codekeep-Ledger: ai=90;class=bugfix-of-ai-code;incident=true",
+    "Change-Reason: fix crash",
+    "",
+    "* docs: typo",
+    "",
+    "Ai-Codekeep-Ledger: ai=0",
+    "Change-Reason: typo",
+  ].join("\n"));
+  cli(dir, "update");
+  const h = ledger(dir)["a.js"].history[0];
+  assert.equal(h.share, 0.633, "shares are averaged: (100 + 90 + 0) / 3");
+  assert.equal(h.class, "bugfix-of-ai-code", "the most significant class wins");
+  assert.equal(h.incident, true, "an incident in any squashed commit counts");
+  assert.equal(h.reason, "new parser; fix crash; typo");
+});
+
+test("deleted files leave the report but still count towards the incident rate", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  commit(dir, "gone.js", "a\n", "feat: gone\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: 3 });
+  commit(dir, "gone.js", "b\n", "fix: gone\n\nAi-Codekeep-Ledger: ai=100;class=bugfix-of-ai-code;incident=true", { append: true, daysAgo: 2 });
+  commit(dir, "kept.js", "k\nl\n", "feat: kept\n\nAi-Codekeep-Ledger: ai=0", { daysAgo: 2 });
+  // Removing lines from a file must not be mistaken for deleting the file.
+  commit(dir, "kept.js", "k\n", "refactor: trim kept\n\nAi-Codekeep-Ledger: ai=0", { daysAgo: 2 });
+  git(dir, "rm", "-q", "gone.js");
+  const yesterday = new Date(Date.now() - 86400e3).toISOString();
+  run(dir, "git", ["commit", "-q", "-m", "chore: remove gone.js"], { GIT_AUTHOR_DATE: yesterday, GIT_COMMITTER_DATE: yesterday });
+  cli(dir, "update");
+  assert.equal(ledger(dir)["gone.js"].deleted, true);
+  const json = JSON.parse(cli(dir, "report", "--json"));
+  assert.deepEqual(json.files.map((f) => f.file), ["kept.js"], "deleted files are left out");
+  assert.equal(json.incident_rate_by_attribution.ai, 1 / 2, "its incident still counts: 1 of 2 AI commits");
+  assert.ok(!cli(dir, "report").includes("gone.js"));
+  commit(dir, "gone.js", "back\n", "feat: bring it back");
+  cli(dir, "update");
+  assert.equal(ledger(dir)["gone.js"].deleted, undefined, "re-creating the file brings it back");
+});
+
+test("history follows a file through renames, including pure and directory renames", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  cli(dir, "hook", "install"); // ingest commit by commit, like real use
+  commit(dir, "a.js", "1\n2\n3\n4\n", "feat: a\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: 4 });
+  commit(dir, "a.js", "5\n", "fix: a\n\nAi-Codekeep-Ledger: ai=100;class=bugfix-of-ai-code", { append: true, daysAgo: 3 });
+  git(dir, "mv", "a.js", "b.js");
+  commit(dir, "b.js", "6\n", "refactor: rename and edit", { append: true, daysAgo: 2 });
+  mkdirSync(path.join(dir, "lib"));
+  git(dir, "mv", "b.js", "lib/b.js");
+  run(dir, "git", ["commit", "-q", "-m", "refactor: move into lib"], {
+    GIT_AUTHOR_DATE: new Date(Date.now() - 86400e3).toISOString(),
+    GIT_COMMITTER_DATE: new Date(Date.now() - 86400e3).toISOString(),
+  });
+  const L = ledger(dir);
+  assert.deepEqual(Object.keys(L).sort(), ["lib/b.js"], "old paths are folded into the current one");
+  assert.equal(L["lib/b.js"].history.length, 3, "all edits since a.js was created");
+  assert.equal(L["lib/b.js"].fix_count, 1, "the fix made under the old name still counts");
+  const incremental = ledger(dir);
+  cli(dir, "update", "--rebuild");
+  assert.deepEqual(ledger(dir), incremental);
+});
+
 test("the local caches stay out of git; config is meant to be committed", (t) => {
   const dir = makeRepo(t);
   cli(dir, "mode", "standard");
@@ -284,6 +358,152 @@ test("report --range summarises what a branch did (the merge summary)", (t) => {
   assert.deepEqual(json.new_hotspots.map((h) => h.file), ["app.js"], "app.js crossed the hotspot threshold on this branch");
   assert.equal(json.new_hotspots[0].before, 0);
   assert.match(cli(dir, "report", "--range", "main..feature"), /New hotspots:\s*\n\s+app\.js/);
+});
+
+// --- risk score and calibrate ------------------------------------------------------
+
+test("risk rises for reworked, fixed AI code and stays at zero for settled or human code", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  const lines = (n, tag) => Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n") + "\n";
+  // AI wrote it, then it needed fixes and rework within a few days.
+  commit(dir, "churny.js", lines(20, "a"), "feat: churny\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: 12 });
+  commit(dir, "churny.js", lines(8, "b"), "fix: churny\n\nAi-Codekeep-Ledger: ai=0;class=bugfix-of-ai-code", { append: true, daysAgo: 10 });
+  commit(dir, "churny.js", lines(8, "c"), "fix: churny again\n\nAi-Codekeep-Ledger: ai=0;class=bugfix-of-ai-code", { append: true, daysAgo: 8 });
+  // AI wrote it in three steps, far apart, and nothing needed fixing.
+  commit(dir, "settled.js", lines(5, "d"), "feat: settled\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: 200 });
+  commit(dir, "settled.js", lines(5, "e"), "feat: settled 2\n\nAi-Codekeep-Ledger: ai=100;class=feature", { append: true, daysAgo: 150 });
+  commit(dir, "settled.js", lines(5, "f"), "feat: settled 3\n\nAi-Codekeep-Ledger: ai=100;class=feature", { append: true, daysAgo: 100 });
+  // People wrote it and keep fixing it: risky, but not because of AI.
+  commit(dir, "human.js", lines(5, "g"), "feat: human\n\nAi-Codekeep-Ledger: ai=0;class=feature", { daysAgo: 12 });
+  commit(dir, "human.js", lines(5, "h"), "fix: human\n\nAi-Codekeep-Ledger: ai=0;class=bugfix", { append: true, daysAgo: 10 });
+  commit(dir, "human.js", lines(5, "i"), "fix: human 2\n\nAi-Codekeep-Ledger: ai=0;class=bugfix", { append: true, daysAgo: 8 });
+  cli(dir, "update");
+  const json = JSON.parse(cli(dir, "report", "--json"));
+  const by = Object.fromEntries(json.files.map((f) => [f.file, f]));
+  assert.ok(by["churny.js"].risk_score > 0.1, `churny risk ${by["churny.js"].risk_score}`);
+  assert.ok(by["churny.js"].rework > 0 && by["churny.js"].fix_pressure > 0);
+  assert.equal(by["settled.js"].risk_score, 0, "AI code that held up has no risk");
+  assert.equal(by["human.js"].risk_score, 0, "fixes to human code aren't an AI risk");
+  assert.deepEqual(json.hotspots, ["churny.js"]);
+  assert.ok(!("risk_score" in ledger(dir)["churny.js"]), "risk depends on the date, so it isn't cached");
+});
+
+test("old fixes count for less than recent ones", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  const history = (file, fixDaysAgo) => {
+    commit(dir, file, "a\n", "feat: x\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: fixDaysAgo + 100 });
+    commit(dir, file, "b\n", "feat: y\n\nAi-Codekeep-Ledger: ai=100;class=feature", { append: true, daysAgo: fixDaysAgo + 50 });
+    commit(dir, file, "c\n", "fix: z\n\nAi-Codekeep-Ledger: ai=100;class=bugfix-of-ai-code", { append: true, daysAgo: fixDaysAgo });
+  };
+  history("old.js", 400);
+  history("recent.js", 5);
+  cli(dir, "update");
+  const by = Object.fromEntries(JSON.parse(cli(dir, "report", "--json")).files.map((f) => [f.file, f]));
+  assert.ok(by["recent.js"].fix_pressure > by["old.js"].fix_pressure, JSON.stringify([by["recent.js"], by["old.js"]].map((f) => f.fix_pressure)));
+});
+
+test("calibrate measures whether the score predicts fixes", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  commit(dir, "today.js", "x\n", "feat: today");
+  cli(dir, "update");
+  assert.match(cli(dir, "calibrate"), /not enough history/);
+
+  // Four AI files that settle down, and one that keeps needing fixes.
+  for (const name of ["c1", "c2", "c3", "c4"]) {
+    for (const days of [200, 160, 120]) {
+      commit(dir, `${name}.js`, `${days}\n`, `feat: ${name}\n\nAi-Codekeep-Ledger: ai=100;class=feature`, { append: true, daysAgo: days });
+    }
+  }
+  commit(dir, "flaky.js", "start\n", "feat: flaky\n\nAi-Codekeep-Ledger: ai=100;class=feature", { daysAgo: 200 });
+  for (let days = 190; days >= 10; days -= 10) {
+    commit(dir, "flaky.js", `${days}\n`, `fix: flaky ${days}\n\nAi-Codekeep-Ledger: ai=100;class=bugfix-of-ai-code`, { append: true, daysAgo: days });
+  }
+  cli(dir, "update");
+  const result = JSON.parse(cli(dir, "calibrate", "--horizon", "30", "--step", "10", "--json"));
+  assert.ok(result.checkpoints > 5, `checkpoints: ${result.checkpoints}`);
+  assert.ok(result.current_score.fix_rate > result.baseline_fix_rate, JSON.stringify(result));
+  assert.ok(result.current_score.lift > 1);
+  assert.match(cli(dir, "calibrate", "--horizon", "30", "--step", "10"), /Lift over the baseline/);
+});
+
+// --- attest ----------------------------------------------------------------------
+
+test("attest records per-file shares in a note and updates the ledger at once", (t) => {
+  const dir = makeRepo(t);
+  assert.throws(() => cli(dir, "attest", "HEAD", "--ai", "100"), "refuses before opt-in");
+  cli(dir, "mode", "standard");
+  writeFileSync(path.join(dir, "a.js"), "a\nb\n");
+  writeFileSync(path.join(dir, "b.js"), "c\nd\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "feat: two files\n\nAi-Codekeep-Ledger: ai=50");
+  cli(dir, "update");
+  assert.equal(ledger(dir)["a.js"].ai_share, 0.5, "the trailer applies one share to every file");
+
+  cli(dir, "attest", "HEAD", "--file", "a.js=100", "--file", "b.js=0", "--class", "feature", "--reason", "split work");
+  const L = ledger(dir);
+  assert.deepEqual([L["a.js"].ai_share, L["a.js"].history[0].source, L["a.js"].last_touched_by], [1, "attested", "ai"]);
+  assert.deepEqual([L["b.js"].ai_share, L["b.js"].last_touched_by], [0, "human"]);
+  assert.equal(L["a.js"].history[0].reason, "split work");
+  assert.equal(L["a.js"].confidence, "self-attested");
+  assert.equal(JSON.parse(cli(dir, "attest", "HEAD", "--show")).files["a.js"], 100);
+  assert.match(cli(dir, "status"), /attested commits: 1/);
+
+  assert.throws(() => cli(dir, "attest", "HEAD", "--ai", "10"), "won't overwrite without --force");
+  assert.throws(() => cli(dir, "attest", "HEAD", "--force", "--file", "nope.js=10"), "file must be in the commit");
+  assert.throws(() => cli(dir, "attest", "HEAD", "--force", "--ai", "150"), "share must be 0-100");
+  assert.throws(() => cli(dir, "attest", "HEAD", "--force", "--ai", "10", "--class", "typo"), "class must be valid");
+  cli(dir, "attest", "HEAD", "--force", "--ai", "10");
+  assert.equal(ledger(dir)["a.js"].ai_share, 0.1, "--force replaces the note");
+  const before = JSON.stringify(ledger(dir));
+  cli(dir, "update", "--rebuild");
+  assert.equal(JSON.stringify(ledger(dir)), before, "attest's in-place update matches a rebuild");
+});
+
+test("an attest note beats inference, and follows the commit through --amend", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  cli(dir, "infer", "on");
+  commit(dir, "a.js", "a\n", "feat: a\n\nCo-Authored-By: Claude <noreply@anthropic.com>");
+  cli(dir, "update");
+  assert.equal(ledger(dir)["a.js"].history[0].source, "co-authored-by");
+  cli(dir, "attest", "HEAD", "--ai", "20");
+  assert.equal(ledger(dir)["a.js"].history[0].source, "attested", "explicit attestation wins over inference");
+
+  git(dir, "commit", "-q", "--amend", "-m", "feat: a, reworded");
+  assert.equal(JSON.parse(cli(dir, "attest", "HEAD", "--show")).ai, 20, "the note moved to the amended commit");
+});
+
+test("notes push and pull share attestations between clones", (t) => {
+  const base = mkdtempSync(path.join(tmpdir(), "ai-codekeep-test-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  run(base, "git", ["init", "-q", "--bare", "-b", "main", "origin.git"]);
+  const clone = (name) => {
+    run(base, "git", ["clone", "-q", "origin.git", name]);
+    const dir = path.join(base, name);
+    for (const [k, v] of [["user.email", `${name}@example.com`], ["user.name", name], ["core.autocrlf", "false"], ["commit.gpgsign", "false"]]) {
+      git(dir, "config", k, v);
+    }
+    return dir;
+  };
+  const a = clone("a");
+  cli(a, "mode", "standard");
+  commit(a, "app.js", "x\n", "feat: app");
+  cli(a, "update");
+  cli(a, "attest", "HEAD", "--ai", "100", "--class", "feature");
+  git(a, "add", ".ai-codekeep");
+  git(a, "commit", "-q", "-m", "chore: enable ai-codekeep");
+  git(a, "push", "-q", "origin", "main");
+  cli(a, "notes", "push");
+
+  const b = clone("b");
+  cli(b, "update");
+  assert.equal(ledger(b)["app.js"].ai_share, 0, "a plain clone has no notes yet");
+  cli(b, "notes", "pull");
+  assert.equal(ledger(b)["app.js"].ai_share, 1, "pull brings the note and rebuilds");
+  assert.deepEqual(ledger(b), ledger(a), "both clones now agree");
 });
 
 // --- Agent Trace export ---------------------------------------------------------

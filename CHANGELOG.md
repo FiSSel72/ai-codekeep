@@ -5,10 +5,42 @@ All notable changes to ai-codekeep. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can
 include breaking changes.
 
-## [Unreleased]
+## [Unreleased] - 0.4.0
+
+### Added
+- `attest`: record attribution after a commit exists, as a git note under
+  `refs/notes/ai-codekeep`, without changing the commit message. It can give
+  each file its own share (`--file PATH=N`) and set the class, reason,
+  incident flag, and model. Notes follow commits through `--amend` and
+  rebases. The ledger updates straight away.
+- `notes push` and `notes pull` to share attest notes, since git doesn't push
+  or fetch notes by default.
+- `status` shows how many commits are attested.
+- `calibrate`: replays history to check how well the risk score predicts
+  fixes, compared with files in general and with the old formula.
+- This repository now tracks itself with ai-codekeep.
 
 ### Changed
+- **New risk score.** It now combines the AI share with fix pressure (the
+  share of recent changes that were fixes, weighted by kind) and rework (how
+  much AI-written code was changed again within 30 days). Older events fade
+  with a 90-day half-life. Hotspots are now the riskiest 10% of files with at
+  least 3 commits, instead of anything over a fixed 0.3. The score is
+  calculated when a report runs and is no longer stored in the cache.
+- Notes are read from one index per notes ref instead of one git call per
+  commit, so repos without notes no longer pay for looking them up.
 - Rewrote the README and the other docs in plainer language.
+
+### Fixed
+- Squash-merged commits with several trailers were read using whichever
+  trailer came last for each field, so a mostly AI-written PR could show up as
+  0% AI. The trailers are now combined: shares averaged, the most significant
+  class kept, any incident counted, and reasons joined.
+- Deleted files no longer appear in the report. Their history still counts
+  towards the incident rate.
+- A renamed file now keeps its whole history. Before, its history was split
+  between the old and new paths, and the old path lingered in the report.
+  The cache rebuilds itself to apply this.
 
 ## [0.3.0] - 2026-12-04
 
