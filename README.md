@@ -104,8 +104,9 @@ held, agree on it as a team.
 ## CLI
 
 The whole CLI is one file, `skills/ai-codekeep/scripts/ledger.mjs`. The Claude
-Code plugin and the npm package also make it available as `ai-codekeep`. Run
-it from inside a git repository:
+Code plugin also puts it on your PATH as `ai-codekeep`. Without the plugin,
+`npx github:FiSSel72/ai-codekeep <command>` runs it straight from GitHub, with
+nothing to install. Run it from inside a git repository:
 
 ```
 ai-codekeep status

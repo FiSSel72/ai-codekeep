@@ -26,6 +26,9 @@ include breaking changes.
 - Much faster on long histories: `update` and `export` read commits in
   batches with one git process instead of one per commit. A 600-commit
   backfill went from 8.6 seconds to 0.4 seconds on Windows.
+- The README no longer mentions an npm package, which was never published.
+  `npx github:FiSSel72/ai-codekeep <command>` runs the CLI straight from
+  GitHub instead.
 - Notes fetched from a remote are kept in a separate tracking ref,
   `refs/notes/remotes/<remote>/ai-codekeep`, so they never overwrite local
   notes that haven't been pushed yet.

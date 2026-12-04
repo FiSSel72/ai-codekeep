@@ -26,8 +26,8 @@ the root of the repository:
 node <this-skill's-folder>/scripts/ledger.mjs <command>
 ```
 
-If an `ai-codekeep` command is already on the PATH (the npm package and the
-Claude Code plugin provide one), `ai-codekeep <command>` does the same thing.
+If an `ai-codekeep` command is already on the PATH (the Claude Code plugin
+provides one), `ai-codekeep <command>` does the same thing.
 The commands are `status`, `mode`, `ask-for-message`, `infer`, `attest`,
 `notes`, `update`, `report`, `calibrate`, `hook`, and `export`. Run it with no arguments to see how to use
 them.
