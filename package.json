@@ -1,6 +1,6 @@
 {
   "name": "ai-codekeep",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tracks AI vs human code authorship per file and links it to downstream fixes, reverts, and incidents, so AI-heavy hotspots surface as a code-quality signal.",
   "type": "module",
   "bin": {
@@ -11,6 +11,9 @@
     "skills",
     ".claude-plugin"
   ],
+  "scripts": {
+    "test": "node --test tests/cli.test.mjs"
+  },
   "engines": {
     "node": ">=18"
   },
@@ -24,8 +27,12 @@
     "agent-skills",
     "agent-trace",
     "ai-attribution",
+    "aider",
     "claude-code",
     "codex",
+    "copilot",
+    "cursor",
+    "gemini-cli",
     "code-quality",
     "git",
     "provenance"

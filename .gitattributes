@@ -1,0 +1,3 @@
+# Normalise to LF everywhere: the bin/ shim and generated git hooks rely on
+# shebang lines, which break with CRLF on macOS and Linux.
+* text=auto eol=lf
