@@ -50,7 +50,7 @@ is committed, every clone uses the same rules and builds the same ledger.
 
 ```json
 {
-  "schema": 4,
+  "schema": 5,
   "last_processed": "369add62ba9fd676e0d21c8317cfe7ce949e69b6",
   "processed": [
     "1c0ffee4a1b2c3d4e5f60718293a4b5c6d7e8f90",
@@ -90,8 +90,9 @@ There's one entry per file, keyed by its path from the repo root. A renamed
 file keeps its whole history under its current path. A deleted file keeps its
 entry, marked `"deleted": true`, so its fixes and incidents still count
 towards the project's incident rate, but it's left out of everything else in
-the report. Re-creating the file brings it back. Each item in `history` is one
-commit that touched the file, with:
+the report. Re-creating the file brings it back. A merge commit adds no history
+of its own, because the commits on the merged branch already carry its changes.
+Each item in `history` is one commit that touched the file, with:
 
 - `at`: the commit date (committer date, Unix seconds)
 - `lines`: how many lines changed

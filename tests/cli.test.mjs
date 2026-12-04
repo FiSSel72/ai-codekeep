@@ -156,6 +156,8 @@ test("the ledger is identical however commits were ingested (hook first, older m
   const incremental = ledger(dir);
   assert.equal(incremental["app.js"].last_touched_by, "human", "the newest commit decides, not the last one ingested");
   assert.equal(incremental["app.js"].fix_count, 1);
+  assert.equal(incremental["lib.js"].ai_share, 1, "the merge doesn't re-count the branch's changes as human");
+  assert.equal(incremental["app.js"].history.length, 3, "the merge commit adds no history of its own");
   cli(dir, "update", "--rebuild");
   assert.deepEqual(ledger(dir), incremental);
 });

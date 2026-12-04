@@ -5,7 +5,21 @@ All notable changes to ai-codekeep. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can
 include breaking changes.
 
-## [Unreleased] - 0.4.0
+## [Unreleased] - 0.5.0
+
+### Fixed
+- Merge commits counted everything the merged branch brought in a second
+  time, as unattributed human changes. That lowered AI shares and inflated
+  churn after every `git pull` that created a merge and every PR merged with
+  a merge commit. Merges now add no history of their own. The cache rebuilds
+  itself to apply this.
+
+### CI
+- macOS no longer runs Node 18, whose job kept waiting in GitHub's queue until
+  it was cancelled. Linux and Windows still test Node 18. Jobs also have a
+  10-minute limit, and a newer push cancels the older run.
+
+## [0.4.0] - 2026-12-04
 
 ### Added
 - `attest`: record attribution after a commit exists, as a git note under
@@ -114,7 +128,8 @@ First release: the `Ai-Codekeep-Ledger` commit trailer, the local ledger with
 its risk score, the verbosity modes, `ask-for-message`, the incident rate by
 attribution, and support for git-ai and whogitit notes.
 
-[Unreleased]: https://github.com/FiSSel72/ai-codekeep/compare/fc1f9f0...HEAD
+[Unreleased]: https://github.com/FiSSel72/ai-codekeep/compare/f7d46eb...HEAD
+[0.4.0]: https://github.com/FiSSel72/ai-codekeep/compare/fc1f9f0...f7d46eb
 [0.3.0]: https://github.com/FiSSel72/ai-codekeep/compare/e63f9a7...fc1f9f0
 [0.2.0]: https://github.com/FiSSel72/ai-codekeep/compare/74d3b5d...e63f9a7
 [0.1.0]: https://github.com/FiSSel72/ai-codekeep/commits/74d3b5d

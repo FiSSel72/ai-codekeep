@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
 // Single compact trailer: the durable record that travels with each commit.
 // .ai-codekeep/ledger.json is only a local cache derived from these.
@@ -335,11 +335,15 @@ function parseRename(p) {
 
 function getCommitInfo(sha, root) {
   const raw = git(
-    ["-c", "core.quotePath=false", "show", "-M", "--numstat", "--summary", "--format=%H %at %ct%n%an <%ae>%n%B%x00", sha],
+    ["-c", "core.quotePath=false", "show", "-M", "--numstat", "--summary", "--format=%H %at %ct %P%n%an <%ae>%n%B%x00", sha],
     root
   );
   const firstNewline = raw.indexOf("\n");
-  const [head, atStr, ctStr] = raw.slice(0, firstNewline).split(" ");
+  const [head, atStr, ctStr, ...parents] = raw.slice(0, firstNewline).split(" ");
+  // For a merge, git shows everything the merged branch brought in as if the
+  // merge had written it. Those changes are already recorded on the branch's
+  // own commits, so a merge contributes no file changes of its own.
+  const isMerge = parents.filter(Boolean).length > 1;
   const secondNewline = raw.indexOf("\n", firstNewline + 1);
   const author = raw.slice(firstNewline + 1, secondNewline);
   const rest = raw.slice(secondNewline + 1);
@@ -349,7 +353,7 @@ function getCommitInfo(sha, root) {
   const files = [];
   const renames = [];
   const deletedPaths = new Set();
-  if (numstatBlock) {
+  if (numstatBlock && !isMerge) {
     for (const line of numstatBlock.split("\n")) {
       const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
       if (m) {
@@ -408,7 +412,7 @@ function commitList(root, range, commit, state) {
 }
 
 // Bump when the cache layout changes; an older cache is rebuilt automatically.
-const CACHE_SCHEMA = 4;
+const CACHE_SCHEMA = 5;
 
 const CONFIDENCE_BY_SOURCE = {
   notes: "notes",

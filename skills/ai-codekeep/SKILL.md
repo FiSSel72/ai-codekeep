@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires git and Node.js 18+. Works with any agent that supports Agent Skills.
 metadata:
   author: FiSSel72
-  version: "0.4.0"
+  version: "0.5.0"
   repository: https://github.com/FiSSel72/ai-codekeep
 ---
 
