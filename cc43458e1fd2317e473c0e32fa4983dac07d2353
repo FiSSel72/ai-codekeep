@@ -1,0 +1,1 @@
+{"ai":100,"class":"bugfix-of-ai-code","reason":"update double-counted commits processed by both hook and agent","by":"ai-codekeep 0.3.0"}
