@@ -1,0 +1,3 @@
+# Local caches, rebuilt from commit history. Never commit these.
+ledger.json
+state.json
