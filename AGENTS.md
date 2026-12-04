@@ -1,15 +1,61 @@
-# Agent support
+# AGENTS.md
 
-ai-codekeep is a behavioral skill plus a standalone Node CLI. The CLI
-(`bin/ledger.mjs`) works from any shell regardless of which agent is
-running; the `SKILL.md`/`commands/*.md` files are what teach an agent to
-call it at the right moments.
+Instructions for AI coding agents working on the ai-codekeep repository
+itself. (To *use* ai-codekeep in another project, install the skill — see
+README.md.)
 
-| Agent | Support | Notes |
-|---|---|---|
-| Claude Code | First-class | Reads `skills/ai-codekeep/SKILL.md` and `commands/*.md` directly via the plugin manifest in `.claude-plugin/`. |
-| Codex / other agents with a skills or custom-instructions mechanism | Manual | Point the agent's instruction file (e.g. `AGENTS.md` in your own project) at `skills/ai-codekeep/SKILL.md`; the behavioral rules aren't Claude-specific. |
-| Plain git (no agent) | CLI only | Run `node bin/ledger.mjs update` from a `post-commit` hook (see `install.sh --hook`) to keep the ledger current without any agent involved; you lose the reason-capture prompt and merge gating, which depend on an agent being in the loop. |
+## Project overview
 
-If you add support for another agent, update this table in the same PR —
-this file is the support matrix, not aspirational.
+ai-codekeep is an [Agent Skill](https://agentskills.io) plus a zero-dependency
+Node CLI. It records AI-vs-human authorship as a compact git commit trailer
+and derives a local ledger that links AI-authored files to later fixes,
+reverts, and incidents.
+
+## Layout
+
+- `skills/ai-codekeep/` — **the product.** Cross-agent installers copy only
+  this folder, so it must be fully self-contained:
+  - `SKILL.md` — agent-facing instructions (Agent Skills format).
+  - `scripts/ledger.mjs` — the entire CLI.
+  - `references/` — modes, metrics, and data-model docs; the source of truth
+    for behavior.
+  - `agents/openai.yaml` — optional Codex UI/invocation metadata.
+- `bin/ai-codekeep` — shim exposing the CLI for npm and Claude Code plugins.
+- `.claude-plugin/` — Claude Code plugin and marketplace manifests.
+- `docs/AGENT-SUPPORT.md` — the per-agent support matrix.
+
+## Commands
+
+No build step and no dependencies.
+
+- Run the CLI: `node skills/ai-codekeep/scripts/ledger.mjs <command>` from
+  inside any git repo (run with no arguments for usage).
+- Validate the Claude Code plugin manifests: `claude plugin validate .`
+- There is no automated test suite yet. Verify changes by running the CLI
+  against a throwaway git repo in a temp directory — never against this repo.
+
+## Conventions
+
+- Nothing in `skills/ai-codekeep/` may reference a path outside that folder
+  by relative path. Link repo-root files (SECURITY.md, README.md) with
+  absolute GitHub URLs.
+- Keep `SKILL.md` under 500 lines; move detail into `references/`.
+- `SKILL.md` frontmatter must stay valid per the Agent Skills spec: `name`
+  matches the folder name, `description` at most 1024 characters.
+- Node 18+, ES modules, built-ins only — never add a runtime dependency.
+- Changing what a mode does means updating `references/MODES.md`; changing
+  the ledger or trailer schema means updating `references/DATA-MODEL.md` and
+  bumping the version in `package.json`, `.claude-plugin/plugin.json`, the
+  `SKILL.md` metadata, and `VERSION` in `scripts/ledger.mjs`.
+- Keep `docs/AGENT-SUPPORT.md` factual: list an agent only once it has been
+  verified to work.
+
+## Commits
+
+Conventional-prefix subject line only (`feat:`, `fix:`, `docs:`, `chore:`),
+no body. Don't commit or push unless the maintainer asks.
+
+## Security
+
+The tool makes no network calls and collects no telemetry; keep it that way.
+Never add per-person aggregation of attribution data (see SECURITY.md).

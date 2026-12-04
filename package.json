@@ -1,16 +1,14 @@
 {
   "name": "ai-codekeep",
-  "version": "0.1.0",
-  "description": "Tracks AI vs human code authorship per file and links it to downstream bugs and rework, with configurable verbosity modes for commits and code.",
+  "version": "0.2.0",
+  "description": "Tracks AI vs human code authorship per file and links it to downstream fixes, reverts, and incidents, so AI-heavy hotspots surface as a code-quality signal.",
   "type": "module",
   "bin": {
-    "ai-codekeep": "./bin/ledger.mjs"
+    "ai-codekeep": "./bin/ai-codekeep"
   },
   "files": [
     "bin",
     "skills",
-    "commands",
-    "docs",
     ".claude-plugin"
   ],
   "engines": {
@@ -19,11 +17,15 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/<you>/ai-codekeep.git"
+    "url": "git+https://github.com/FiSSel72/ai-codekeep.git"
   },
+  "homepage": "https://github.com/FiSSel72/ai-codekeep",
   "keywords": [
-    "claude-code",
+    "agent-skills",
+    "agent-trace",
     "ai-attribution",
+    "claude-code",
+    "codex",
     "code-quality",
     "git",
     "provenance"

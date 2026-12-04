@@ -60,7 +60,7 @@ alone.
   file's `ai_share`. Reported, but deliberately shown *below* the hotspot
   list in output — it's the least actionable number in the report.
 - **Hotspot count** — files with `risk_score >= 0.3` (see
-  `HOTSPOT_THRESHOLD` in `bin/ledger.mjs`).
+  `HOTSPOT_THRESHOLD` in `scripts/ledger.mjs`).
 - **Unreviewed AI debt** — files where `last_touched_by == "ai"` and every
   entry in `history` was authored by AI (no human has touched the file since
   it was introduced). Reported alongside the oldest `days_since_ai_touch`
@@ -89,7 +89,7 @@ identity. This is intentional, not a missing feature: per
 Activity metrics doubling as individual performance signals, this system
 should never grow a per-engineer dimension. If you're extending
 ai-codekeep, keep it that way — see also
-[SECURITY.md](../SECURITY.md#security--privacy).
+[SECURITY.md](https://github.com/FiSSel72/ai-codekeep/blob/master/SECURITY.md#security--privacy).
 
 To be precise about the boundary: this constraint governs what the *tool*
 computes, not what git makes possible. Trailers sit in commits that carry

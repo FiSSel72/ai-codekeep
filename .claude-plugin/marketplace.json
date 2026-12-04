@@ -1,0 +1,15 @@
+{
+  "name": "ai-codekeep",
+  "owner": {
+    "name": "FiSSel72",
+    "url": "https://github.com/FiSSel72"
+  },
+  "description": "ai-codekeep: AI code attribution with a quality feedback loop.",
+  "plugins": [
+    {
+      "name": "ai-codekeep",
+      "source": "./",
+      "description": "Tracks AI vs human code authorship per file and links it to downstream fixes, reverts, and incidents."
+    }
+  ]
+}

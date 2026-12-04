@@ -1,17 +1,13 @@
 {
   "name": "ai-codekeep",
-  "version": "0.1.0",
-  "description": "Tracks AI vs human authorship per file and links it to downstream bugs/rework, with configurable verbosity modes for commits and code.",
-  "author": "ai-codekeep contributors",
+  "version": "0.2.0",
+  "description": "Tracks AI vs human code authorship per file and links it to downstream fixes, reverts, and incidents, so AI-heavy hotspots surface as a code-quality signal.",
+  "author": {
+    "name": "FiSSel72",
+    "url": "https://github.com/FiSSel72"
+  },
+  "homepage": "https://github.com/FiSSel72/ai-codekeep",
+  "repository": "https://github.com/FiSSel72/ai-codekeep",
   "license": "MIT",
-  "homepage": "https://github.com/<you>/ai-codekeep",
-  "skills": [
-    "./skills/ai-codekeep/SKILL.md"
-  ],
-  "commands": [
-    "./commands/ai-track.md",
-    "./commands/ai-track-report.md",
-    "./commands/ai-track-mode.md",
-    "./commands/ai-track-message.md"
-  ]
+  "keywords": ["ai-attribution", "code-quality", "git", "provenance", "agent-skills", "agent-trace"]
 }

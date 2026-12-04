@@ -1,0 +1,6 @@
+interface:
+  display_name: "ai-codekeep"
+  short_description: "Track AI vs human code authorship and which AI-written files need rework"
+  default_prompt: "Show the ai-codekeep report for this repo"
+policy:
+  allow_implicit_invocation: true

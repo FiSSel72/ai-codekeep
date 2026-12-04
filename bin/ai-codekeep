@@ -1,0 +1,6 @@
+#!/usr/bin/env node
+// The CLI lives inside the skill (skills/ai-codekeep/scripts/) so the skill
+// stays self-contained when cross-agent installers copy only that folder.
+// This shim exposes it as `ai-codekeep` for npm and for Claude Code plugins,
+// which put a plugin's bin/ on PATH.
+import "../skills/ai-codekeep/scripts/ledger.mjs";

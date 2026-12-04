@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // ai-codekeep ledger engine — no runtime dependencies beyond Node + git.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const VERSION = "0.2.0";
 const MODES = ["off", "minimal", "standard", "verbose", "audit"];
-// Single compact trailer, named so it's unambiguous in a raw `git log` that
-// this is a write-only signal for ai-codekeep to ingest, not the record
-// itself — the authoritative, queryable data lives in .ai-codekeep/ledger.json.
+// Single compact trailer: the durable record that travels with each commit.
+// .ai-codekeep/ledger.json is only a local cache derived from these.
 const LEDGER_TRAILER = "Ai-Codekeep-Ledger";
 const REASON_TRAILER = "Change-Reason";
 const HOTSPOT_THRESHOLD = 0.3;
@@ -233,7 +235,7 @@ function cmdUpdate(root, args) {
       // Never track ai-codekeep's own files — the tool measuring its own
       // config would put meta-noise in every report and make ledgers
       // diverge between clones based on when the enable-commit landed.
-      if (f.path === ".ai-codekeep" || f.path.startsWith(".ai-codekeep/")) continue;
+      if (isOwnFile(f.path)) continue;
       const entry = data[f.path] || emptyEntry();
 
       const noteShare = notesFileShare(notes, f.path);
@@ -432,34 +434,201 @@ function cmdStatus(root) {
   console.log(`files tracked: ${Object.keys(data).length}`);
 }
 
+function isOwnFile(filePath) {
+  return filePath === ".ai-codekeep" || filePath.startsWith(".ai-codekeep/");
+}
+
+// --- git hook ---------------------------------------------------------------
+// The vendor-neutral way to keep the ledger current: a post-commit hook fires
+// no matter which agent (or human) made the commit. Our block is fenced with
+// markers so install is idempotent and uninstall leaves other hooks intact.
+
+const HOOK_START = "# >>> ai-codekeep >>>";
+const HOOK_END = "# <<< ai-codekeep <<<";
+
+function stripHookBlock(text) {
+  const start = text.indexOf(HOOK_START);
+  const end = text.indexOf(HOOK_END);
+  if (start === -1 || end === -1) return text;
+  return (text.slice(0, start) + text.slice(end + HOOK_END.length)).replace(/\n{3,}/g, "\n\n");
+}
+
+function cmdHook(root, args) {
+  const action = args[0] || "status";
+  // --git-path honours core.hooksPath, so we land wherever this repo's hooks
+  // actually run from.
+  const hooksDir = path.resolve(root, git(["rev-parse", "--git-path", "hooks"], root));
+  const hookPath = path.join(hooksDir, "post-commit");
+  const current = existsSync(hookPath) ? readFileSync(hookPath, "utf8") : "";
+  const installed = current.includes(HOOK_START);
+
+  if (action === "status") {
+    console.log(`ai-codekeep: post-commit hook is ${installed ? "installed" : "not installed"} (${hookPath}).`);
+    return;
+  }
+  if (action === "uninstall") {
+    if (!installed) {
+      console.log("ai-codekeep: no ai-codekeep hook to remove.");
+      return;
+    }
+    const rest = stripHookBlock(current);
+    if (rest.replace(/^#!.*$/m, "").trim() === "") rmSync(hookPath);
+    else writeFileSync(hookPath, rest, "utf8");
+    console.log(`ai-codekeep: hook removed from ${hookPath}.`);
+    return;
+  }
+  if (action !== "install") {
+    console.error("ai-codekeep: usage: hook <install|uninstall|status>");
+    process.exit(1);
+  }
+  if (!existsSync(paths(root).config)) {
+    console.error('ai-codekeep: tracking is not enabled in this repo — run "mode standard" first.');
+    process.exit(1);
+  }
+  // Forward slashes work for node on every platform, and keep the path free
+  // of backslash escapes inside the sh script.
+  const self = fileURLToPath(import.meta.url).replace(/\\/g, "/");
+  const block = `${HOOK_START}\nnode "${self}" update --commit HEAD >/dev/null 2>&1 || true\n${HOOK_END}\n`;
+  const base = installed ? stripHookBlock(current) : current;
+  const header = base.trim() === "" ? "#!/bin/sh\n" : base.endsWith("\n") ? base : base + "\n";
+  mkdirSync(hooksDir, { recursive: true });
+  writeFileSync(hookPath, header + block, "utf8");
+  try {
+    chmodSync(hookPath, 0o755);
+  } catch {
+    // Windows has no exec bit; Git for Windows runs hooks via sh regardless.
+  }
+  console.log(`ai-codekeep: post-commit hook ${installed ? "updated" : "installed"} at ${hookPath}.`);
+}
+
+// --- Agent Trace export -----------------------------------------------------
+// Emits one Agent Trace record (https://agent-trace.dev, v0.1 RFC) per commit
+// as JSON Lines, so ai-codekeep's attestations are readable by any tool that
+// speaks the spec. Ranges are the exact lines each commit added; the
+// contributor type comes from that commit's ai= attestation.
+
+const AGENT_TRACE_VERSION = "0.1"; // the schema's pattern is ^[0-9]+\.[0-9]+$
+
+function deterministicUuid(sha) {
+  // Name-based (v5-shaped) id so re-exporting a commit yields the same id.
+  const h = createHash("sha1").update(`ai-codekeep:${sha}`).digest();
+  h[6] = (h[6] & 0x0f) | 0x50;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString("hex");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
+
+function addedRanges(sha, root) {
+  // With --unified=0 each hunk header's "+start,count" is precisely the block
+  // of lines this commit added, numbered against the commit's own revision.
+  // Merge commits show combined "@@@" hunks, which this deliberately skips.
+  const raw = git(
+    ["-c", "core.quotePath=false", "show", "--unified=0", "--no-color", "--no-ext-diff", "--format=", sha],
+    root
+  );
+  const byFile = new Map();
+  let current = null;
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("+++ ")) {
+      current = line.startsWith("+++ b/") ? line.slice(6) : null;
+      continue;
+    }
+    const m = current && line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+    if (!m) continue;
+    const start = Number(m[1]);
+    const count = m[2] === undefined ? 1 : Number(m[2]);
+    if (count === 0) continue;
+    if (!byFile.has(current)) byFile.set(current, []);
+    byFile.get(current).push({ start_line: start, end_line: start + count - 1 });
+  }
+  return byFile;
+}
+
+function contributorFor(share, model) {
+  // Agent Trace has an explicit "unknown" — a commit with no attestation is
+  // exported as unknown rather than guessed to be human.
+  let type = "unknown";
+  if (share != null) type = share >= 1 ? "ai" : share <= 0 ? "human" : "mixed";
+  const contributor = { type };
+  if (model && (type === "ai" || type === "mixed")) contributor.model_id = model.slice(0, 250);
+  return contributor;
+}
+
+function cmdExport(root, args) {
+  if (!args.includes("--agent-trace")) {
+    console.error("ai-codekeep: usage: export --agent-trace [--range A..B]");
+    process.exit(1);
+  }
+  const range = flag(args, "--range");
+  const out = git(range ? ["log", "--format=%H", "--reverse", range] : ["log", "--format=%H", "--reverse"], root);
+  const shas = out ? out.split("\n") : [];
+
+  for (const sha of shas) {
+    const info = getCommitInfo(sha, root);
+    const { fields, reason } = parseTrailers(info.message);
+    const notes = readNotes(sha, "ai", root) || readNotes(sha, "whogitit", root);
+    const trailerShare = fields.ai != null ? parseFloat(fields.ai) / 100 : null;
+
+    const files = [];
+    for (const [filePath, ranges] of addedRanges(sha, root)) {
+      if (isOwnFile(filePath)) continue;
+      const share = notesFileShare(notes, filePath) ?? trailerShare;
+      files.push({ path: filePath, conversations: [{ contributor: contributorFor(share, fields.model), ranges }] });
+    }
+    if (files.length === 0) continue;
+
+    const record = {
+      version: AGENT_TRACE_VERSION,
+      id: deterministicUuid(sha),
+      timestamp: new Date(info.timestamp * 1000).toISOString(),
+      vcs: { type: "git", revision: sha },
+      tool: { name: "ai-codekeep", version: VERSION },
+      files,
+    };
+    const extra = {};
+    if (fields.class) extra.class = fields.class;
+    if (fields.incident === "true") extra.incident = true;
+    if (reason) extra.reason = reason;
+    if (fields.session) extra.session = fields.session;
+    if (Object.keys(extra).length) record.metadata = { "ai-codekeep": extra };
+    process.stdout.write(JSON.stringify(record) + "\n");
+  }
+}
+
 function flag(args, name) {
   const idx = args.indexOf(name);
   return idx === -1 ? null : args[idx + 1];
 }
 
+const COMMANDS = {
+  update: cmdUpdate,
+  report: cmdReport,
+  mode: cmdMode,
+  "ask-for-message": cmdAskForMessage,
+  status: cmdStatus,
+  hook: cmdHook,
+  export: cmdExport,
+};
+
 function main() {
   const [, , sub, ...rest] = process.argv;
-  const root = repoRoot();
-  switch (sub) {
-    case "update":
-      return cmdUpdate(root, rest);
-    case "report":
-      return cmdReport(root, rest);
-    case "mode":
-      return cmdMode(root, rest);
-    case "ask-for-message":
-      return cmdAskForMessage(root, rest);
-    case "status":
-      return cmdStatus(root);
-    default:
-      console.log("usage: ai-codekeep <update|report|mode|ask-for-message|status> [options]");
-      console.log("  update [--range A..B | --commit SHA | --rebuild]");
-      console.log("  report [--json] [--top N]");
-      console.log("  mode [off|minimal|standard|verbose|audit]");
-      console.log("  ask-for-message [on|off]");
-      console.log("  status");
-      process.exit(sub ? 1 : 0);
+  if (sub === "--version" || sub === "-v") {
+    console.log(VERSION);
+    return;
   }
+  if (!COMMANDS[sub]) {
+    console.log(`ai-codekeep ${VERSION}`);
+    console.log("usage: ai-codekeep <command> [options]");
+    console.log("  status");
+    console.log("  mode [off|minimal|standard|verbose|audit]");
+    console.log("  ask-for-message [on|off]");
+    console.log("  update [--range A..B | --commit SHA | --rebuild]");
+    console.log("  report [--json] [--top N]");
+    console.log("  hook [install|uninstall|status]   post-commit hook, works with any agent");
+    console.log("  export --agent-trace [--range A..B]   Agent Trace JSON Lines on stdout");
+    process.exit(sub && sub !== "help" && sub !== "--help" && sub !== "-h" ? 1 : 0);
+  }
+  COMMANDS[sub](repoRoot(), rest);
 }
 
 main();

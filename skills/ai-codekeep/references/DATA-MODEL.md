@@ -20,7 +20,7 @@ Three files live under `.ai-codekeep/` at the repo root, split by role:
   branches), `ai-codekeep update --rebuild` throws it away and re-derives
   from the current branch's history.
 
-See [SECURITY.md](../SECURITY.md) if `reason` text might ever contain
+See [SECURITY.md](https://github.com/FiSSel72/ai-codekeep/blob/master/SECURITY.md) if `reason` text might ever contain
 sensitive detail — reasons live in commit messages, so they go wherever
 your commits go.
 
@@ -37,7 +37,7 @@ your commits go.
 `ask_for_commit_message` (default `false`) controls whether the agent
 drafts the commit subject/body itself, or asks the user for it first and
 uses it verbatim before appending the trailer — see
-[SKILL.md](../skills/ai-codekeep/SKILL.md#commit-message-authorship).
+[SKILL.md](../SKILL.md).
 
 ## `.ai-codekeep/state.json`
 
@@ -123,7 +123,7 @@ add new lines:
 | `ai` | AI-authored percentage for this commit (0-100) | `minimal` |
 | `class` | `feature`/`refactor`/`bugfix`/`bugfix-of-ai-code`/`revert` | `standard` |
 | `incident` | `true` only if genuinely tied to a production incident, otherwise omitted/`false` | `standard` |
-| `model` | model identifier, e.g. `claude-sonnet-5` | `audit` |
+| `model` | model identifier in `provider/model` form, e.g. `anthropic/claude-opus-5-5` (the [models.dev](https://models.dev) convention Agent Trace also uses) | `audit` |
 | `session` | opaque session/prompt reference for full traceability | `audit` |
 
 `Change-Reason` is plain free text, not part of the compact trailer — a
@@ -132,10 +132,42 @@ human-readable content rather than being packed into `key=value` form.
 
 ## Interop with git-ai / whogitit
 
-`bin/ledger.mjs` checks `refs/notes/ai` and `refs/notes/whogitit` for each
+`scripts/ledger.mjs` checks `refs/notes/ai` and `refs/notes/whogitit` for each
 commit before falling back to trailers. Neither tool's schema is assumed
-fixed — `notesFileShare()` in `bin/ledger.mjs` looks for a handful of
+fixed — `notesFileShare()` in `scripts/ledger.mjs` looks for a handful of
 plausible field names (`files`, `attribution`, `lines`, each with an
 `aiShare`/`ai_share` field) and falls back to the trailer-based estimate if
 none match. If you're on a fork of either tool with a different notes
 schema, that's the one function to adjust.
+
+## Export: Agent Trace
+
+[Agent Trace](https://agent-trace.dev) is an open specification (v0.1, RFC,
+January 2026) for recording AI code attribution, backed by Cursor, Cognition,
+git-ai, Vercel, and others. It defines a record format but deliberately not
+where records are stored, so ai-codekeep doesn't change its own storage —
+it exports on demand:
+
+```
+ledger.mjs export --agent-trace [--range A..B]   # JSON Lines on stdout
+```
+
+One record per commit that added lines. How ai-codekeep data maps onto it:
+
+| Agent Trace field | Filled from |
+|---|---|
+| `version` | `"0.1"` (the schema's version pattern is `major.minor`) |
+| `id` | name-based UUID derived from the commit SHA, so re-exports are stable |
+| `timestamp` | commit author date |
+| `vcs` | `{ "type": "git", "revision": <full SHA> }` |
+| `tool` | `{ "name": "ai-codekeep", "version": <CLI version> }` |
+| `files[].conversations[].ranges` | exact line ranges the commit **added**, from `git show --unified=0` |
+| `contributor.type` | `ai=100` → `ai`, `ai=0` → `human`, anything between → `mixed`, no attestation → `unknown` |
+| `contributor.model_id` | the trailer's `model=` field, when present |
+| `metadata["ai-codekeep"]` | `class`, `incident`, `reason`, `session` from the trailers |
+
+Two honest limits: attribution is per commit (one `ai=` share), so every
+range in a commit carries the same contributor; and commits with no
+attestation export as `unknown` — Agent Trace has that category, so the
+export uses it rather than guessing `human` the way the local ledger does.
+Merge commits and pure deletions produce no ranges and are skipped.

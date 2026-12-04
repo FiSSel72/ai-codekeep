@@ -1,14 +1,14 @@
 # Verbosity modes
 
 ai-codekeep is silent by default in any repo that hasn't opted in — no mode
-file means `off`. Set the mode with `/ai-track-mode <level>` or
-`node bin/ledger.mjs mode <level>`.
+file means `off`. Set the mode with the skill's CLI: `mode <level>` (see the
+"The CLI" section of [SKILL.md](../SKILL.md)).
 
 Every mode uses at most two trailer lines, ever: the compact
 `Ai-Codekeep-Ledger:` field-value trailer, and a plain-text `Change-Reason:`
 line. What escalates across modes is which *fields* go into that one
 trailer value — never a growing wall of separate lines. See
-[docs/DATA-MODEL.md](DATA-MODEL.md#commit-trailer-ai-codekeep-ledger) for
+[DATA-MODEL.md](DATA-MODEL.md#commit-trailer-ai-codekeep-ledger) for
 the exact field grammar.
 
 | Mode | Commit trailer | Ledger detail | Inline code comments | Merge summary | Blocks on missing reason / new hotspot? |

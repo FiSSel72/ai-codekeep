@@ -12,12 +12,17 @@
   your team has compliance requirements around commit message content,
   those requirements apply here too — this skill introduces no new leakage
   path beyond ordinary git usage, but also no redaction of its own.
-- **Reading git-ai / whogitit notes is read-only.** `bin/ledger.mjs` never
+- **Reading git-ai / whogitit notes is read-only.** The CLI never
   writes to `refs/notes/ai` or `refs/notes/whogitit`; it only reads them if
   present, so it can't corrupt data those tools own.
 - **Opt-in by design.** A repo with no `.ai-codekeep/config.json` is
   treated as `off` — no files are created, no commit trailers are added,
   until someone explicitly runs `ai-codekeep mode <level>`.
+- **The git hook runs local code on every commit.** `hook install` adds a
+  post-commit hook that runs the installed copy of `ledger.mjs` by absolute
+  path. It only ever reads git history and writes the local cache, but like
+  any hook it executes whatever is at that path — keep the skill folder as
+  trusted as the rest of your toolchain, and `hook uninstall` removes it.
 - **Not an individual performance signal — by policy, not by cryptography.**
   The ledger tracks files, not people: `history[].author` is always `"ai"`
   or `"human"`, never an identity, and there is no per-engineer aggregation

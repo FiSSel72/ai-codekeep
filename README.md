@@ -24,39 +24,55 @@ a step further and asks whether that line held up:
   reason or explicitly asks for one, depending on mode.
 
 If you already run git-ai or whogitit, ai-codekeep layers on top of them —
-see [docs/DATA-MODEL.md](docs/DATA-MODEL.md#interop-with-git-ai--whogitit).
+see [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#interop-with-git-ai--whogitit).
 If you don't, it works standalone via commit trailers.
+
+## Install
+
+ai-codekeep is a standard [Agent Skill](https://agentskills.io), so it works
+with Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and the other
+agents that support the format.
+
+**Any agent** — via the cross-agent [`skills`](https://github.com/vercel-labs/skills) installer:
+
+```bash
+npx skills add FiSSel72/ai-codekeep            # current project; -g for global, -a <agent> to pick one
+```
+
+**Claude Code** — as a plugin (also puts an `ai-codekeep` command on PATH):
+
+```
+/plugin install ai-codekeep --marketplace FiSSel72/ai-codekeep
+```
+
+Per-agent details and what's been verified where: [docs/AGENT-SUPPORT.md](docs/AGENT-SUPPORT.md).
 
 ## Quick start
 
-```bash
-git clone https://github.com/<you>/ai-codekeep.git
-cd ai-codekeep
-./install.sh          # installs into ./.claude of whatever project you run it from
-                       # add --global for ~/.claude, --hook to also add a post-commit hook
-```
-
-Then, from inside the repo you want tracked:
+Tracking is opt-in per repository. In the repo you want tracked, ask your
+agent to *"enable ai-codekeep"*, or run the CLI that ships inside the skill
+yourself:
 
 ```bash
-node .claude/ai-codekeep/bin/ledger.mjs mode standard
+node .agents/skills/ai-codekeep/scripts/ledger.mjs mode standard   # path depends on where your agent installs skills
+node .agents/skills/ai-codekeep/scripts/ledger.mjs hook install    # keep the ledger current, whoever commits
 ```
 
-A repo with no `.ai-codekeep/config.json` is treated as `off` — nothing
-happens until you turn it on.
+Commit `.ai-codekeep/config.json` so your team shares the setting. A repo
+without it is treated as `off` — nothing happens until you turn it on.
 
 ## Modes
 
 `off → minimal → standard → verbose → audit` — each level only adds detail,
 never changes the meaning of a field. Full table in
-[docs/MODES.md](docs/MODES.md).
+[MODES.md](skills/ai-codekeep/references/MODES.md).
 
 ## Metrics
 
 Per-file AI share, confidence, fix count, revert count, and a risk score
 (`ai_share × churn × fix_rate`) meant to surface files that are *both*
 AI-heavy and demonstrably expensive — not just AI-heavy. Full definitions in
-[docs/METRICS.md](docs/METRICS.md).
+[METRICS.md](skills/ai-codekeep/references/METRICS.md).
 
 ## What this is not
 
@@ -77,30 +93,39 @@ enforced, it needs a team agreement — not a tool feature.
 
 ## CLI
 
+The whole CLI is `skills/ai-codekeep/scripts/ledger.mjs` (also available as
+`ai-codekeep` via the Claude Code plugin or npm). Run it from inside a git repo:
+
 ```
-node bin/ledger.mjs status
-node bin/ledger.mjs mode <off|minimal|standard|verbose|audit>
-node bin/ledger.mjs ask-for-message <on|off>
-node bin/ledger.mjs update [--range A..B | --commit SHA | --rebuild]
-node bin/ledger.mjs report [--json] [--top N]
+ai-codekeep status
+ai-codekeep mode <off|minimal|standard|verbose|audit>
+ai-codekeep ask-for-message <on|off>
+ai-codekeep update [--range A..B | --commit SHA | --rebuild]
+ai-codekeep report [--json] [--top N]
+ai-codekeep hook <install|uninstall|status>
+ai-codekeep export --agent-trace [--range A..B]
 ```
 
 `ask-for-message` (default off) makes the agent ask you for the commit
 subject/body and use it verbatim instead of drafting one itself — the
-trailer still gets appended either way. See
-[SKILL.md](skills/ai-codekeep/SKILL.md#commit-message-authorship).
+trailer still gets appended either way.
 
-## Claude Code usage
+## Standards and interop
 
-Once installed, the skill (`skills/ai-codekeep/SKILL.md`) triggers
-automatically around commits and merges in a tracked repo, and four slash
-commands are available: `/ai-track`, `/ai-track-report`, `/ai-track-mode`,
-`/ai-track-message`.
+- **[Agent Skills](https://agentskills.io)** — the skill folder follows the
+  open spec (frontmatter, `scripts/`, `references/`), so one install works
+  across agents.
+- **[Agent Trace](https://agent-trace.dev)** — `export --agent-trace` emits
+  attribution as Agent Trace records, the open format backed by Cursor,
+  Cognition, git-ai, and others. Mapping in [DATA-MODEL.md](skills/ai-codekeep/references/DATA-MODEL.md#export-agent-trace).
+- **git-ai / whogitit notes** — read automatically when present.
+- **Other trailers** — ai-codekeep's trailers are additive; it never removes
+  `Co-authored-by:` or `Assisted-by:` lines your agent or project policy adds.
 
 ## Status
 
 Early — the risk-score constants in particular are a documented starting
-heuristic (see [docs/METRICS.md](docs/METRICS.md#risk-score-starting-heuristic--tune-per-project)),
+heuristic (see [METRICS.md](skills/ai-codekeep/references/METRICS.md#risk-score-starting-heuristic--tune-per-project)),
 not something validated against real project data yet. Issues and PRs with
 real-world tuning data are the most useful contribution right now.
 
