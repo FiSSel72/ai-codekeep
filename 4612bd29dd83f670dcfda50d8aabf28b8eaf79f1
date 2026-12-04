@@ -1,0 +1,1 @@
+{"ai":100,"class":"refactor","reason":"read commits in batches with one git process","by":"ai-codekeep 0.5.0"}
