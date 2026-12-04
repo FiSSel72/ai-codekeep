@@ -389,11 +389,39 @@ function parseRename(p) {
   return { from, to };
 }
 
+const COMMIT_FORMAT = "%H %at %ct %P%n%an <%ae>%n%B%x00";
+
 function getCommitInfo(sha, root) {
-  const raw = git(
-    ["-c", "core.quotePath=false", "show", "-M", "--numstat", "--summary", "--format=%H %at %ct %P%n%an <%ae>%n%B%x00", sha],
-    root
+  return parseCommit(
+    git(["-c", "core.quotePath=false", "show", "-M", "--numstat", "--summary", `--format=${COMMIT_FORMAT}`, sha], root)
   );
+}
+
+// Reads many commits with one git process instead of one each, which is most
+// of the cost of a first backfill. Commits go in on stdin, so there's no limit
+// on how many; batches keep memory bounded on very large histories.
+const COMMIT_BATCH = 1000;
+
+function getCommitInfos(shas, root) {
+  const infos = new Map();
+  for (let i = 0; i < shas.length; i += COMMIT_BATCH) {
+    const batch = shas.slice(i, i + COMMIT_BATCH);
+    const raw = execFileSync(
+      "git",
+      // \x1e starts each commit, so the output splits cleanly.
+      ["-c", "core.quotePath=false", "log", "--no-walk=unsorted", "--stdin", "-M", "--numstat", "--summary", `--format=%x1e${COMMIT_FORMAT}`],
+      { cwd: root, encoding: "utf8", input: batch.join("\n") + "\n", stdio: ["pipe", "pipe", "ignore"], maxBuffer: 1 << 30 }
+    );
+    for (const chunk of raw.split("\x1e")) {
+      if (!chunk.trim()) continue;
+      const info = parseCommit(chunk.trim());
+      infos.set(info.sha, info);
+    }
+  }
+  return infos;
+}
+
+function parseCommit(raw) {
   const firstNewline = raw.indexOf("\n");
   const [head, atStr, ctStr, ...parents] = raw.slice(0, firstNewline).split(" ");
   // For a merge, git shows everything the merged branch brought in as if the
@@ -616,8 +644,7 @@ function hotspotsOf(scored) {
 
 // Adds one commit's history entries to the ledger data. Returns the files it
 // touched (callers recompute those afterwards) and any renames it contained.
-function ingestCommit(sha, data, ctx) {
-  const info = getCommitInfo(sha, ctx.root);
+function ingestCommit(sha, data, ctx, info = getCommitInfo(sha, ctx.root)) {
   const commit = commitAttribution(sha, info, ctx);
   const { fields, reason } = commit;
   const touched = [];
@@ -733,6 +760,7 @@ function cmdUpdate(root, args) {
   const data = fresh ? {} : loadJSON(ledger, {});
   const renames = state.renames || [];
   const ctx = attributionContext(root, cfg, tips);
+  const infos = getCommitInfos([...renoted, ...shas], root);
   const touched = new Set();
 
   if (renoted.length) {
@@ -742,10 +770,10 @@ function cmdUpdate(root, args) {
       entry.history = entry.history.filter((h) => !stale.has(h.commit));
       touched.add(file);
     }
-    for (const sha of renoted) for (const file of ingestCommit(sha, data, ctx).touched) touched.add(file);
+    for (const sha of renoted) for (const file of ingestCommit(sha, data, ctx, infos.get(sha)).touched) touched.add(file);
   }
   for (const sha of shas) {
-    const result = ingestCommit(sha, data, ctx);
+    const result = ingestCommit(sha, data, ctx, infos.get(sha));
     for (const file of result.touched) touched.add(file);
     renames.push(...result.renames);
     processed.add(sha);
@@ -1242,14 +1270,28 @@ function deterministicUuid(sha) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
 }
 
-function addedRanges(sha, root) {
-  // With --unified=0 each hunk header's "+start,count" is precisely the block
-  // of lines this commit added, numbered against the commit's own revision.
-  // Merge commits show combined "@@@" hunks, which this deliberately skips.
-  const raw = git(
-    ["-c", "core.quotePath=false", "show", "--unified=0", "--no-color", "--no-ext-diff", "--format=", sha],
-    root
-  );
+// The exact lines each commit added, for many commits with one git process.
+// With --unified=0 each hunk header's "+start,count" is precisely the block
+// of lines a commit added, numbered against that commit's own revision. git
+// log shows no diff for merges, so merges get no ranges.
+function addedRangesFor(shas, root) {
+  const result = new Map();
+  for (let i = 0; i < shas.length; i += COMMIT_BATCH) {
+    const raw = execFileSync(
+      "git",
+      ["-c", "core.quotePath=false", "log", "--no-walk=unsorted", "--stdin", "-p", "--unified=0", "--no-color", "--no-ext-diff", "--format=%x1e%H"],
+      { cwd: root, encoding: "utf8", input: shas.slice(i, i + COMMIT_BATCH).join("\n") + "\n", stdio: ["pipe", "pipe", "ignore"], maxBuffer: 1 << 30 }
+    );
+    for (const chunk of raw.split("\x1e")) {
+      const newline = chunk.indexOf("\n");
+      if (newline === -1) continue;
+      result.set(chunk.slice(0, newline).trim(), parseAddedRanges(chunk.slice(newline + 1)));
+    }
+  }
+  return result;
+}
+
+function parseAddedRanges(raw) {
   const byFile = new Map();
   let current = null;
   for (const line of raw.split("\n")) {
@@ -1288,17 +1330,19 @@ function cmdExport(root, args) {
   const out = git(range ? ["log", "--format=%H", "--reverse", range] : ["log", "--format=%H", "--reverse"], root);
   const shas = out ? out.split("\n") : [];
   const ctx = attributionContext(root, loadJSON(paths(root).config, {}));
+  const infos = getCommitInfos(shas, root);
+  const ranges = addedRangesFor(shas, root);
 
   for (const sha of shas) {
-    const info = getCommitInfo(sha, root);
+    const info = infos.get(sha) || getCommitInfo(sha, root);
     const commit = commitAttribution(sha, info, ctx);
     const { fields, reason, inferred } = commit;
 
     const files = [];
-    for (const [filePath, ranges] of addedRanges(sha, root)) {
+    for (const [filePath, fileRanges] of ranges.get(sha) || new Map()) {
       if (isOwnFile(filePath)) continue;
       const { share } = fileAttribution(commit, filePath);
-      files.push({ path: filePath, conversations: [{ contributor: contributorFor(share, fields.model), ranges }] });
+      files.push({ path: filePath, conversations: [{ contributor: contributorFor(share, fields.model), ranges: fileRanges }] });
     }
     if (files.length === 0) continue;
 

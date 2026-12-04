@@ -16,6 +16,9 @@ include breaking changes.
 - `update` notices changed notes and re-reads only the commits they belong to.
 
 ### Changed
+- Much faster on long histories: `update` and `export` read commits in
+  batches with one git process instead of one per commit. A 600-commit
+  backfill went from 8.6 seconds to 0.4 seconds on Windows.
 - Notes fetched from a remote are kept in a separate tracking ref,
   `refs/notes/remotes/<remote>/ai-codekeep`, so they never overwrite local
   notes that haven't been pushed yet.
