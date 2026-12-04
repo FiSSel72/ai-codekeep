@@ -117,6 +117,7 @@ ai-codekeep notes <push|pull> [remote]
 ai-codekeep update [--range A..B | --commit SHA | --rebuild]
 ai-codekeep report [--json] [--top N] [--range A..B]
 ai-codekeep calibrate [--horizon DAYS] [--step DAYS] [--json]
+ai-codekeep ignore [list|add <glob>|remove <glob>|reset]
 ai-codekeep hook <install|uninstall|status>
 ai-codekeep export --agent-trace [--range A..B]
 ```

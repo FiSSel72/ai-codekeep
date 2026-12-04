@@ -46,6 +46,9 @@ inference from other tools' AI disclosures, described in
 [Inference](#inference-from-other-tools-ai-disclosures) below. Since this file
 is committed, every clone uses the same rules and builds the same ledger.
 
+`risk_ignore` only appears once you change the ignore list with `ignore add`
+or `ignore remove`. Until then the built-in defaults apply. See METRICS.md.
+
 ## `.ai-codekeep/state.json`
 
 ```json

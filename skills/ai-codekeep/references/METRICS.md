@@ -105,8 +105,19 @@ incident.
   lines. It's printed last, after the list of risky files, because it's the
   least useful number in the report.
 - **Hotspots**: the riskiest 10% of files with 3 or more commits, as long as
-  they score at least 0.1 (see above). Deleted files are left out of this and
-  everything below except the incident rate.
+  they score at least 0.1 (see above). Deleted files, and files matching the
+  ignore patterns, are left out of this and everything below except the
+  incident rate.
+
+**Ignore patterns.** Lockfiles, LICENSE, minified and source map files, and
+test snapshots aren't code anyone reviews, so by default they don't compete
+for hotspot slots. `ignore list` shows the patterns, `ignore add <glob>` and
+`ignore remove <glob>` change them (for example `ignore add "docs/**"`), and
+`ignore reset` goes back to the defaults. Patterns work like `.gitignore`: `*`
+stays inside a folder, `**` crosses folders, and a pattern without a slash
+matches a file name anywhere. The list lives in the committed config, so the
+team shares it. Ignored files stay in the ledger, and the report says how
+many it left out.
 - **Unreviewed AI debt**: files where every commit so far was written by AI,
   meaning no person has touched them since they were added. The report also
   shows the oldest `days_since_ai_touch` among them, so "2 files" becomes "2

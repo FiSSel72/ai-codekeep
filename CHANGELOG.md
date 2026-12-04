@@ -14,6 +14,9 @@ include breaking changes.
   fail), and a fetch setting that brings the remote's notes in on every fetch.
   No more separate `notes push` and `notes pull` steps.
 - `update` notices changed notes and re-reads only the commits they belong to.
+- `ignore [list|add|remove|reset]`: glob patterns for files left out of risk
+  ranking. Lockfiles, LICENSE, minified and source map files, and snapshots
+  are left out by default.
 
 ### Changed
 - Much faster on long histories: `update` and `export` read commits in

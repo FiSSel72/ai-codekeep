@@ -562,6 +562,51 @@ const RISK = {
 const FIX_WEIGHT = { bugfix: 1, "bugfix-of-ai-code": 1.5, revert: 1.5 };
 const DAY = 86400;
 
+// Files that shouldn't compete for hotspot slots: generated, vendored, or not
+// code at all. They stay in the ledger, but report, merge summaries, and
+// calibrate leave them out. Teams change the list with `ignore`.
+const DEFAULT_IGNORE = [
+  "*.lock",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "go.sum",
+  "LICENSE*",
+  "COPYING*",
+  "*.min.js",
+  "*.min.css",
+  "*.map",
+  "*.snap",
+];
+
+// gitignore-style globs: `*` stays within a folder, `**` crosses folders, and
+// a pattern without a slash matches a file name anywhere.
+function globToRegex(glob) {
+  let g = glob.replace(/\\/g, "/");
+  const anchored = g.includes("/");
+  if (g.startsWith("/")) g = g.slice(1);
+  let re = "";
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === "*" && g[i + 1] === "*") {
+      i++;
+      if (g[i + 1] === "/") {
+        i++;
+        re += "(?:.*/)?";
+      } else {
+        re += ".*";
+      }
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(anchored ? `^${re}$` : `(^|/)${re}$`);
+}
+
+function ignoreMatcher(cfg) {
+  const patterns = (cfg?.risk_ignore ?? DEFAULT_IGNORE).map(globToRegex);
+  return (file) => patterns.some((re) => re.test(file));
+}
+
 function byTime(a, b) {
   return a.at - b.at || (a.commit < b.commit ? -1 : a.commit > b.commit ? 1 : 0);
 }
@@ -834,7 +879,8 @@ function reportRange(root, data, range, asJson) {
   // Hotspots are relative to the whole repo, so score every current file
   // with and without the range's commits, then compare the two hotspot lists.
   const now = Date.now() / 1000;
-  const live = Object.entries(data).filter(([, e]) => !e.deleted);
+  const ignored = ignoreMatcher(loadJSON(paths(root).config, {}));
+  const live = Object.entries(data).filter(([file, e]) => !e.deleted && !ignored(file));
   const scoresAfter = live.map(([file, e]) => ({ file, ...riskAt(e.history, now) }));
   const scoresBefore = live.map(([file, e]) => ({
     file,
@@ -893,9 +939,12 @@ function cmdReport(root, args) {
   const range = flag(args, "--range");
   if (range) return reportRange(root, data, range, args.includes("--json"));
   const all = Object.entries(data).map(([file, e]) => ({ file, ...e }));
-  // Deleted files still count towards the incident rate, but everything about
-  // the current code (hotspots, AI share, unreviewed debt) leaves them out.
-  const files = all.filter((f) => !f.deleted);
+  // Deleted and ignored files still count towards the incident rate, but
+  // everything about the current code (hotspots, AI share, unreviewed debt)
+  // leaves them out.
+  const ignored = ignoreMatcher(loadJSON(config, {}));
+  const ignoredCount = all.filter((f) => !f.deleted && ignored(f.file)).length;
+  const files = all.filter((f) => !f.deleted && !ignored(f.file));
   const now = Date.now() / 1000;
   for (const f of files) {
     const r = riskAt(f.history, now);
@@ -967,6 +1016,7 @@ function cmdReport(root, args) {
           unreviewed_ai_debt_oldest_days: oldestUnreviewedDays,
           incident_rate_by_attribution: incidentRate,
           inferred_commits: inferredCommits.size,
+          ignored_files: ignoredCount,
           files: files.slice(0, topN),
         },
         null,
@@ -1005,6 +1055,7 @@ function cmdReport(root, args) {
   // Deliberately last: the aggregate is the least actionable number here.
   console.log("");
   console.log(`Project AI share: ${(projectAiShare * 100).toFixed(1)}%`);
+  if (ignoredCount) console.log(`${ignoredCount} file(s) left out by ignore patterns (see "ignore list").`);
 }
 
 function cmdMode(root, args) {
@@ -1102,6 +1153,36 @@ function cmdInfer(root, args) {
   }
   console.error("ai-codekeep: usage: infer [on|off|list|add <regex>|remove <regex>]");
   process.exit(1);
+}
+
+function cmdIgnore(root, args) {
+  const { config } = paths(root);
+  const cfg = loadJSON(config, null);
+  if (!cfg) fail('tracking isn\'t enabled in this repo. Run "mode standard" first.');
+  const [action = "list", pattern] = args;
+  const current = cfg.risk_ignore ?? DEFAULT_IGNORE;
+
+  if (action === "list") {
+    console.log(`ai-codekeep: ${cfg.risk_ignore ? "ignore patterns" : "default ignore patterns"} (left out of risk ranking):`);
+    for (const p of current) console.log(`  ${p}`);
+    return;
+  }
+  if (action === "add" || action === "remove") {
+    if (!pattern) fail(`usage: ignore ${action} <glob>`);
+    const next = new Set(current);
+    if (action === "add") next.add(pattern);
+    else if (!next.delete(pattern)) fail(`"${pattern}" isn't in the ignore list.`);
+    saveJSON(config, { ...cfg, risk_ignore: [...next], updated: new Date().toISOString() });
+    console.log(`ai-codekeep: ${action === "add" ? "added" : "removed"} "${pattern}".`);
+    return;
+  }
+  if (action === "reset") {
+    const { risk_ignore, ...rest } = cfg;
+    saveJSON(config, { ...rest, updated: new Date().toISOString() });
+    console.log("ai-codekeep: back to the default ignore patterns.");
+    return;
+  }
+  fail("usage: ignore [list|add <glob>|remove <glob>|reset]");
 }
 
 function cmdStatus(root) {
@@ -1396,6 +1477,7 @@ function cmdCalibrate(root, args) {
   const asJson = args.includes("--json");
 
   const files = Object.entries(loadJSON(ledger, {})).map(([file, e]) => ({ file, history: [...e.history].sort(byTime) }));
+  const ignored = ignoreMatcher(loadJSON(config, {}));
   let first = Infinity;
   let last = -Infinity;
   let fixesInHistory = 0;
@@ -1415,7 +1497,7 @@ function cmdCalibrate(root, args) {
     const ranked = [];
     for (const f of files) {
       const past = f.history.filter((h) => h.at <= t);
-      if (past.length < RISK.minCommits || past[past.length - 1].deleted) continue;
+      if (past.length < RISK.minCommits || past[past.length - 1].deleted || ignored(f.file)) continue;
       ranked.push({
         file: f.file,
         risk: riskAt(past, t).risk,
@@ -1681,6 +1763,7 @@ const COMMANDS = {
   mode: cmdMode,
   "ask-for-message": cmdAskForMessage,
   infer: cmdInfer,
+  ignore: cmdIgnore,
   attest: cmdAttest,
   calibrate: cmdCalibrate,
   notes: cmdNotes,
@@ -1708,6 +1791,7 @@ function main() {
     console.log("  report [--json] [--top N] [--range A..B]   --range: what a branch changed (merge summary)");
     console.log("  hook [install|uninstall|status]   post-commit hook, works with any agent");
     console.log("  calibrate [--horizon DAYS] [--step DAYS] [--json]   check how well the risk score predicts fixes");
+    console.log("  ignore [list|add <glob>|remove <glob>|reset]   files left out of risk ranking");
     console.log("  export --agent-trace [--range A..B]   Agent Trace JSON Lines on stdout");
     process.exit(sub && sub !== "help" && sub !== "--help" && sub !== "-h" ? 1 : 0);
   }

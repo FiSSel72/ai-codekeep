@@ -391,6 +391,27 @@ test("risk rises for reworked, fixed AI code and stays at zero for settled or hu
   assert.ok(!("risk_score" in ledger(dir)["churny.js"]), "risk depends on the date, so it isn't cached");
 });
 
+test("ignore patterns keep lockfiles and other non-code out of the ranking", (t) => {
+  const dir = makeRepo(t);
+  cli(dir, "mode", "standard");
+  for (const file of ["app.js", "package-lock.json", "sub/Cargo.lock", "LICENSE", "docs/guide.md", "src/docs/real.js"]) {
+    commit(dir, file, "x\n", `feat: ${file}\n\nAi-Codekeep-Ledger: ai=100`);
+  }
+  cli(dir, "update");
+  const shown = () => JSON.parse(cli(dir, "report", "--json")).files.map((f) => f.file).sort();
+  assert.deepEqual(shown(), ["app.js", "docs/guide.md", "src/docs/real.js"], "lockfiles and LICENSE are left out by default");
+  assert.equal(JSON.parse(cli(dir, "report", "--json")).ignored_files, 3);
+
+  cli(dir, "ignore", "add", "docs/**");
+  assert.deepEqual(shown(), ["app.js", "src/docs/real.js"], "a pattern with a slash is anchored at the repo root");
+  cli(dir, "ignore", "remove", "LICENSE*");
+  assert.ok(shown().includes("LICENSE"));
+  assert.match(cli(dir, "ignore", "list"), /docs\/\*\*/);
+  cli(dir, "ignore", "reset");
+  assert.deepEqual(shown(), ["app.js", "docs/guide.md", "src/docs/real.js"]);
+  assert.ok(ledger(dir)["package-lock.json"], "ignored files are still in the ledger");
+});
+
 test("old fixes count for less than recent ones", (t) => {
   const dir = makeRepo(t);
   cli(dir, "mode", "standard");
