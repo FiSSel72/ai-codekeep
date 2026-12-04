@@ -8,16 +8,29 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch makes an older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    # The suite takes under a minute. Anything stuck fails here instead of
+    # running for hours.
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # 18 is the oldest version package.json claims; 22 and 24 are current LTS.
         node: [18, 22, 24]
+        exclude:
+          # Node 18 is end-of-life, and this job kept waiting in GitHub's macOS
+          # queue until it was cancelled. Linux and Windows still cover Node 18.
+          - os: macos-latest
+            node: 18
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
