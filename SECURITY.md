@@ -3,7 +3,8 @@
 **No telemetry, no network calls, no accounts.** Everything ai-codekeep does
 is a local git command or a local file write. The only things that leave your
 machine are what git pushes: your commits, which carry the trailers, and
-`.ai-codekeep/config.json`. Attest notes only leave when you run
+`.ai-codekeep/config.json`. Attest notes leave when you push: automatically
+with every `git push` once you've run `hook install`, otherwise only with
 `notes push`. Their reasons are free text, so the advice below applies to
 them too. The local caches (`ledger.json` and `state.json`)
 are ignored by git automatically and stay on your machine.
@@ -34,11 +35,13 @@ example `Copilot <...@users.noreply.github.com>`) as `inferred_via`, because
 that format exists to say which tool contributed. It never includes a
 person's identity.
 
-**The git hook runs local code on every commit.** `hook install` adds a
-post-commit hook that runs the installed `ledger.mjs` by its full path. That
-script only reads git history and writes the local cache. Still, like any git
-hook, it runs whatever is at that path, so treat the skill folder like the
-rest of your tools. `hook uninstall` removes it.
+**The git hooks run local code on every commit and push.** `hook install` adds
+a post-commit hook and a pre-push hook that run the installed `ledger.mjs` by
+its full path, and adds a fetch setting for your remotes. The post-commit hook
+only reads git history and writes the local cache. The pre-push hook pushes
+attest notes to the same remote you're already pushing to. Still, like any git
+hook, they run whatever is at that path, so treat the skill folder like the
+rest of your tools. `hook uninstall` removes the hooks and the fetch setting.
 
 **It's not a way to rate people, but that's a policy, not a lock.** The ledger
 tracks files, not people. `author` is only ever `"ai"` or `"human"`, and the

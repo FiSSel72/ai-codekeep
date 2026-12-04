@@ -63,7 +63,8 @@ node .agents/skills/ai-codekeep/scripts/ledger.mjs hook install
 ```
 
 The path depends on where your agent installs skills. The second command adds
-a git hook that keeps the ledger up to date no matter who commits.
+git hooks that keep the ledger up to date no matter who commits, and that
+share attestations whenever you push or pull. Each clone runs it once.
 
 Then commit `.ai-codekeep/config.json` so your team shares the same settings.
 A repo without that file is treated as `off`.
@@ -127,8 +128,9 @@ The trailer is added either way.
 `attest` records attribution after a commit already exists, as a git note,
 without touching the message. It's useful when you commit yourself and want
 to keep your messages clean, or when different files in one commit have
-different shares. Notes aren't shared by git automatically, so use
-`notes push` and `notes pull` to share them with your team.
+different shares. With `hook install`, notes go out with your normal
+`git push` and come in with `git pull`. Without the hooks, `notes push` and
+`notes pull` share them by hand.
 
 ## Any model, any vendor
 

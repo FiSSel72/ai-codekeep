@@ -116,9 +116,10 @@ precise than the trailer, so prefer them whenever shares differ by file. If
 the user commits themselves, wait until they have, then attest that commit.
 `attest <commit> --show` prints an existing note, and `--force` replaces one.
 
-git doesn't share notes on its own. After attesting, remind the user that
-`notes push` sends them to the remote, and that teammates get them with
-`notes pull`. Don't push yourself unless the user asks.
+git doesn't share notes on its own, but `hook install` takes care of it:
+notes then go out with every `git push` and come in with every `git pull`, so
+there's nothing extra to do. Without the hooks, `notes push` and `notes pull`
+share them by hand. Don't push yourself unless the user asks.
 
 ### Other trailers
 
@@ -148,8 +149,12 @@ merging.
   `mode <off|minimal|standard|verbose|audit>` instead of editing the JSON.
   Explain what changes at the new level using
   [references/MODES.md](references/MODES.md). When enabling for the first
-  time, offer `hook install`. The git hook keeps the ledger current whichever
-  agent or person commits.
+  time, offer `hook install`. Its git hooks keep the ledger current whichever
+  agent or person commits, and share attest notes through normal pushes and
+  pulls. Each clone needs it once, so offer it to anyone who clones the repo.
+- **Leaving files out of the ranking:** `ignore add <glob>` keeps files such
+  as generated code or docs out of hotspots (`ignore list` shows the current
+  patterns; lockfiles and LICENSE are left out by default).
 - **Commit messages:** `ask-for-message <on|off>` switches between asking the
   user for commit messages and writing them yourself. With no argument it
   shows the current setting.

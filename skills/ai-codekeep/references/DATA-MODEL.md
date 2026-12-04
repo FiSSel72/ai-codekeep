@@ -210,11 +210,25 @@ The order of precedence for a file's share, most precise first:
 4. the `ai=` trailer
 5. inference, if it's on (an explicit trailer or note always turns it off)
 
-**Sharing notes.** git doesn't push or fetch notes by default, so attest notes
-stay on one machine until you share them. `ai-codekeep notes push [remote]`
-sends them, and `ai-codekeep notes pull [remote]` fetches and merges them.
-Notes added on either side are all kept. If both sides changed the note on
-the same commit, the local one wins. A pull rebuilds the local ledger.
+**Sharing notes.** git doesn't push or fetch notes by default. `hook install`
+sets that up once per clone, so notes travel with the commands you already
+use:
+
+- **On `git push`**, a pre-push hook first merges in any notes the remote has
+  (so a teammate's notes never make your push fail), then pushes yours. It
+  never stops the push itself. If it can't push the notes, it prints a
+  warning.
+- **On `git fetch` and `git pull`**, an extra fetch setting brings the
+  remote's notes into a separate tracking ref,
+  `refs/notes/remotes/<remote>/ai-codekeep`. It's separate so incoming notes
+  can never overwrite local ones you haven't pushed yet. The ledger reads both,
+  and local notes win.
+
+Notes added on either side are always kept. If both sides changed the note on
+the same commit, the local one wins. `update` notices when notes have changed
+and re-reads only the commits whose notes changed. Without the hooks,
+`notes push [remote]` and `notes pull [remote]` do the same by hand.
+`hook uninstall` removes the hooks and the fetch setting.
 
 **Rewrites.** The first `attest` adds `refs/notes/ai-codekeep` to the repo's
 `notes.rewriteRef` setting, so notes follow their commits through

@@ -257,12 +257,68 @@ function parseOwnNote(note, sha) {
 }
 
 // Everything a run needs to attribute commits, built once.
-function attributionContext(root, cfg) {
+// Attest notes fetched from a remote land in a separate tracking ref (see
+// `hook install`), so incoming notes never overwrite local ones that haven't
+// been pushed yet. Reading uses both, and local notes win.
+const OWN_NOTES_REF = `refs/notes/${OWN_NOTES}`;
+const remoteNotesRef = (remote) => `refs/notes/remotes/${remote}/${OWN_NOTES}`;
+
+// The tip of every notes ref that can affect attribution.
+function noteTips(root) {
+  const tips = {};
+  let out = "";
+  try {
+    out = git(["for-each-ref", "--format=%(refname) %(objectname)", "refs/notes/"], root);
+  } catch {
+    return tips;
+  }
+  for (const line of out.split("\n")) {
+    const [ref, sha] = line.trim().split(" ");
+    if (!ref || !sha) continue;
+    const isRemoteOwn = ref.startsWith("refs/notes/remotes/") && ref.endsWith(`/${OWN_NOTES}`);
+    if (ref === OWN_NOTES_REF || isRemoteOwn || ref === "refs/notes/ai" || ref === "refs/notes/whogitit") tips[ref] = sha;
+  }
+  return tips;
+}
+
+// Which commits' notes changed between two sets of tips. A notes tree names
+// each note after its commit (sometimes split into folders), so a tree diff
+// gives the commits directly. Returns null if an old tip is gone and the
+// change can't be worked out, in which case the caller rebuilds.
+function changedNoteCommits(root, oldTips, newTips) {
+  const changed = new Set();
+  for (const ref of new Set([...Object.keys(oldTips), ...Object.keys(newTips)])) {
+    const before = oldTips[ref];
+    const after = newTips[ref];
+    if (before === after) continue;
+    let out;
+    try {
+      out =
+        before && after
+          ? git(["diff", "--name-only", before, after], root)
+          : git(["ls-tree", "-r", "--name-only", before || after], root);
+    } catch {
+      return null;
+    }
+    for (const p of out.split("\n")) {
+      const sha = p.replace(/\//g, "");
+      if (/^[0-9a-f]{40}$/.test(sha)) changed.add(sha);
+    }
+  }
+  return changed;
+}
+
+function attributionContext(root, cfg, tips = noteTips(root)) {
+  const own = new Map();
+  for (const ref of Object.keys(tips).filter((r) => r.startsWith("refs/notes/remotes/"))) {
+    for (const [commit, blob] of notesIndex(ref, root)) own.set(commit, blob);
+  }
+  for (const [commit, blob] of notesIndex(OWN_NOTES, root)) own.set(commit, blob);
   return {
     root,
     matchers: identityMatchers(cfg),
     notes: {
-      own: notesIndex(OWN_NOTES, root),
+      own,
       gitAi: notesIndex("ai", root),
       whogitit: notesIndex("whogitit", root),
     },
@@ -627,6 +683,9 @@ function cmdUpdate(root, args) {
   // branch's history. It's the way out after heavy rebasing, or when data
   // from abandoned branches has piled up in the cache.
   const rebuild = args.includes("--rebuild");
+  const say = (message) => {
+    if (!args.includes("--quiet")) console.log(message);
+  };
   // Opt-in and `off` are promises. A repo that never enabled tracking, or
   // turned it off, gets no files and no recorded data, even if a hook from an
   // earlier install is still running. Exit 0 so hooks stay quiet.
@@ -653,8 +712,18 @@ function cmdUpdate(root, args) {
   const candidates = commitList(root, fresh ? null : rangeArg, fresh ? null : commitArg, state);
   const shas = candidates.filter((sha) => !processed.has(sha));
   const skipped = candidates.length - shas.length;
-  if (shas.length === 0) {
-    console.log(
+  // Commits already in the ledger whose notes changed since the last update,
+  // for example after an attest, or after a fetch brought in a teammate's
+  // notes. Only those are re-read.
+  const tips = noteTips(root);
+  const changed = fresh ? new Set() : changedNoteCommits(root, state.notes_tips || {}, tips);
+  if (changed === null) return cmdUpdate(root, [...args, "--rebuild"]);
+  const renoted = [...changed].filter((sha) => processed.has(sha));
+  if (shas.length === 0 && renoted.length === 0) {
+    if (existsSync(ledger) && JSON.stringify(state.notes_tips || {}) !== JSON.stringify(tips)) {
+      saveJSON(statePath, { ...state, notes_tips: tips });
+    }
+    say(
       skipped
         ? `ai-codekeep: nothing to do, ${skipped} commit(s) already in the ledger.`
         : "ai-codekeep: no commits to process."
@@ -663,9 +732,18 @@ function cmdUpdate(root, args) {
   }
   const data = fresh ? {} : loadJSON(ledger, {});
   const renames = state.renames || [];
-  const ctx = attributionContext(root, cfg);
+  const ctx = attributionContext(root, cfg, tips);
   const touched = new Set();
 
+  if (renoted.length) {
+    const stale = new Set(renoted.map((sha) => sha.slice(0, 7)));
+    for (const [file, entry] of Object.entries(data)) {
+      if (!entry.history.some((h) => stale.has(h.commit))) continue;
+      entry.history = entry.history.filter((h) => !stale.has(h.commit));
+      touched.add(file);
+    }
+    for (const sha of renoted) for (const file of ingestCommit(sha, data, ctx).touched) touched.add(file);
+  }
   for (const sha of shas) {
     const result = ingestCommit(sha, data, ctx);
     for (const file of result.touched) touched.add(file);
@@ -673,7 +751,11 @@ function cmdUpdate(root, args) {
     processed.add(sha);
   }
   applyRenames(data, renames, touched);
-  for (const file of touched) if (data[file]) data[file] = recomputeEntry(data[file].history);
+  for (const file of touched) {
+    if (!data[file]) continue;
+    if (data[file].history.length) data[file] = recomputeEntry(data[file].history);
+    else delete data[file];
+  }
 
   ensureLocalIgnores(dir);
   saveJSON(ledger, data);
@@ -681,13 +763,14 @@ function cmdUpdate(root, args) {
   // --commit/--range run only looked at the commits it was given, so letting
   // it jump last_processed to HEAD would make the next bare update silently
   // skip everything in between.
-  const newState = { ...state, schema: CACHE_SCHEMA, processed: [...processed], renames };
+  const newState = { ...state, schema: CACHE_SCHEMA, processed: [...processed], renames, notes_tips: tips };
   if (!targeted) {
     newState.last_processed = git(["rev-parse", "HEAD"], root);
   }
   saveJSON(statePath, newState);
-  console.log(
+  say(
     `ai-codekeep: updated ledger for ${shas.length} commit(s)` +
+      (renoted.length ? `, re-read ${renoted.length} with changed notes` : "") +
       (skipped ? ` (${skipped} already processed, skipped)` : "") +
       `, ${Object.keys(data).length} file(s) tracked.`
   );
@@ -1023,75 +1106,123 @@ function stripHookBlock(text) {
   return (text.slice(0, start) + text.slice(end + HOOK_END.length)).replace(/\n{3,}/g, "\n\n");
 }
 
-function cmdHook(root, args) {
-  const action = args[0] || "status";
-  // --git-path honours core.hooksPath, so we land wherever this repo's hooks
-  // actually run from.
-  const hooksDir = path.resolve(root, git(["rev-parse", "--git-path", "hooks"], root));
-  const hookPath = path.join(hooksDir, "post-commit");
-  const current = existsSync(hookPath) ? readFileSync(hookPath, "utf8") : "";
-  const installed = current.includes(HOOK_START);
-
-  if (action === "status") {
-    if (!installed) {
-      console.log(`ai-codekeep: post-commit hook is not installed (${hookPath}).`);
-      return;
-    }
-    // Plugin and skill updates can move the installed script; a hook still
-    // pointing at the old path is installed but does nothing.
-    const target = current.match(/node "([^"]+)" update/)?.[1];
-    const ok = target && existsSync(target);
-    console.log(
-      `ai-codekeep: post-commit hook is installed (${hookPath})` +
-        (ok ? "." : `, but the file it runs is missing (${target}). Run "hook install" again.`)
-    );
-    return;
-  }
-  if (action === "uninstall") {
-    if (!installed) {
-      console.log("ai-codekeep: no ai-codekeep hook to remove.");
-      return;
-    }
-    const rest = stripHookBlock(current);
-    if (rest.replace(/^#!.*$/m, "").trim() === "") rmSync(hookPath);
-    else writeFileSync(hookPath, rest, "utf8");
-    console.log(`ai-codekeep: hook removed from ${hookPath}.`);
-    return;
-  }
-  if (action !== "install") {
-    console.error("ai-codekeep: usage: hook <install|uninstall|status>");
-    process.exit(1);
-  }
-  if (!existsSync(paths(root).config)) {
-    console.error('ai-codekeep: tracking isn\'t enabled in this repo. Run "mode standard" first.');
-    process.exit(1);
-  }
-  // Forward slashes work for node on every platform, and keep the path free
-  // of backslash escapes inside the sh script.
-  const self = fileURLToPath(import.meta.url).replace(/\\/g, "/");
+// The lines each hook runs. `self` is this script's absolute path.
+const HOOK_BODIES = {
   // Never fail the commit, but never fail silently either: if node isn't on
   // the hook's PATH (some GUI git clients) or a plugin update moved the
   // script, say so on stderr where the committer will see it.
-  const block = [
-    HOOK_START,
+  "post-commit": (self) => [
     `if command -v node >/dev/null 2>&1 && [ -f "${self}" ]; then`,
     `  node "${self}" update --commit HEAD >/dev/null 2>&1 || true`,
     "else",
     `  echo "ai-codekeep: hook skipped because node or ${self} could not be found. Run 'hook install' again." >&2`,
     "fi",
-    HOOK_END,
-    "",
-  ].join("\n");
-  const base = installed ? stripHookBlock(current) : current;
-  const header = base.trim() === "" ? "#!/bin/sh\n" : base.endsWith("\n") ? base : base + "\n";
-  mkdirSync(hooksDir, { recursive: true });
-  writeFileSync(hookPath, header + block, "utf8");
+  ],
+  // Sends attest notes along with every push. It never stops the push, and
+  // the variable keeps it from running again for the notes push itself.
+  "pre-push": (self) => [
+    `if [ -z "$AI_CODEKEEP_PUSHING" ] && command -v node >/dev/null 2>&1 && [ -f "${self}" ]; then`,
+    `  node "${self}" notes push "$1" --quiet || true`,
+    "fi",
+  ],
+};
+
+function hookFilePath(root, name) {
+  // --git-path honours core.hooksPath, so we land wherever this repo's hooks
+  // actually run from.
+  return path.join(path.resolve(root, git(["rev-parse", "--git-path", "hooks"], root)), name);
+}
+
+function readHook(file) {
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
+// The fetch refspec that brings a remote's attest notes into its tracking ref
+// on every `git fetch` and `git pull`.
+const notesFetchSpec = (remote) => `+${OWN_NOTES_REF}:${remoteNotesRef(remote)}`;
+
+function fetchSpecs(root, remote) {
   try {
-    chmodSync(hookPath, 0o755);
+    return git(["config", "--get-all", `remote.${remote}.fetch`], root).split("\n");
   } catch {
-    // Windows has no exec bit; Git for Windows runs hooks via sh regardless.
+    return [];
   }
-  console.log(`ai-codekeep: post-commit hook ${installed ? "updated" : "installed"} at ${hookPath}.`);
+}
+
+function cmdHook(root, args) {
+  const action = args[0] || "status";
+  const hooks = Object.keys(HOOK_BODIES).map((name) => {
+    const file = hookFilePath(root, name);
+    const text = readHook(file);
+    return { name, file, text, installed: text.includes(HOOK_START) };
+  });
+
+  if (action === "status") {
+    for (const h of hooks) {
+      if (!h.installed) {
+        console.log(`ai-codekeep: ${h.name} hook is not installed (${h.file}).`);
+        continue;
+      }
+      // Plugin and skill updates can move the installed script; a hook still
+      // pointing at the old path is installed but does nothing.
+      const target = h.text.match(/node "([^"]+)" (update|notes)/)?.[1];
+      const ok = target && existsSync(target);
+      console.log(
+        `ai-codekeep: ${h.name} hook is installed (${h.file})` +
+          (ok ? "." : `, but the file it runs is missing (${target}). Run "hook install" again.`)
+      );
+    }
+    for (const remote of namedRemotes(root)) {
+      const on = fetchSpecs(root, remote).includes(notesFetchSpec(remote));
+      console.log(`ai-codekeep: attest notes are ${on ? "" : "not "}fetched automatically from ${remote}.`);
+    }
+    return;
+  }
+
+  if (action === "uninstall") {
+    let removed = 0;
+    for (const h of hooks) {
+      if (!h.installed) continue;
+      const rest = stripHookBlock(h.text);
+      if (rest.replace(/^#!.*$/m, "").trim() === "") rmSync(h.file);
+      else writeFileSync(h.file, rest, "utf8");
+      removed++;
+    }
+    for (const remote of namedRemotes(root)) {
+      if (!fetchSpecs(root, remote).includes(notesFetchSpec(remote))) continue;
+      const pattern = "^" + notesFetchSpec(remote).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+      git(["config", "--unset", `remote.${remote}.fetch`, pattern], root);
+      removed++;
+    }
+    console.log(removed ? "ai-codekeep: hooks and notes fetching removed." : "ai-codekeep: nothing to remove.");
+    return;
+  }
+
+  if (action !== "install") fail("usage: hook <install|uninstall|status>");
+  if (!existsSync(paths(root).config)) fail('tracking isn\'t enabled in this repo. Run "mode standard" first.');
+
+  // Forward slashes work for node on every platform, and keep the path free
+  // of backslash escapes inside the sh script.
+  const self = fileURLToPath(import.meta.url).replace(/\\/g, "/");
+  for (const h of hooks) {
+    const base = h.installed ? stripHookBlock(h.text) : h.text;
+    const header = base.trim() === "" ? "#!/bin/sh\n" : base.endsWith("\n") ? base : base + "\n";
+    const block = [HOOK_START, ...HOOK_BODIES[h.name](self), HOOK_END, ""].join("\n");
+    mkdirSync(path.dirname(h.file), { recursive: true });
+    writeFileSync(h.file, header + block, "utf8");
+    try {
+      chmodSync(h.file, 0o755);
+    } catch {
+      // Windows has no exec bit; Git for Windows runs hooks via sh regardless.
+    }
+    console.log(`ai-codekeep: ${h.name} hook ${h.installed ? "updated" : "installed"} at ${h.file}.`);
+  }
+  for (const remote of namedRemotes(root)) {
+    if (fetchSpecs(root, remote).includes(notesFetchSpec(remote))) continue;
+    git(["config", "--add", `remote.${remote}.fetch`, notesFetchSpec(remote)], root);
+    console.log(`ai-codekeep: attest notes will be fetched automatically from ${remote}.`);
+  }
+  keepNotesThroughRewrites(root);
 }
 
 // --- Agent Trace export -----------------------------------------------------
@@ -1369,34 +1500,6 @@ function keepNotesThroughRewrites(root) {
   if (!current.split("\n").includes(ref)) git(["config", "--add", "notes.rewriteRef", ref], root);
 }
 
-// Re-reads one commit after its attribution changed, so the ledger is right
-// straight away instead of after the next --rebuild. A commit that isn't in
-// the ledger yet is left for the next update to pick up.
-function reingest(root, cfg, sha) {
-  const { ledger, state: statePath } = paths(root);
-  const state = loadJSON(statePath, {});
-  if (!existsSync(ledger) || state.schema !== CACHE_SCHEMA || !(state.processed || []).includes(sha)) return;
-  const data = loadJSON(ledger, {});
-  const short = sha.slice(0, 7);
-  const touched = new Set();
-  for (const [file, entry] of Object.entries(data)) {
-    if (entry.history.some((h) => h.commit === short)) {
-      entry.history = entry.history.filter((h) => h.commit !== short);
-      touched.add(file);
-    }
-  }
-  for (const file of ingestCommit(sha, data, attributionContext(root, cfg)).touched) touched.add(file);
-  // The re-read entries land under the path the file had at that commit, so
-  // fold renamed paths back together.
-  applyRenames(data, state.renames || [], touched);
-  for (const file of touched) {
-    if (!data[file]) continue;
-    if (data[file].history.length) data[file] = recomputeEntry(data[file].history);
-    else delete data[file];
-  }
-  saveJSON(ledger, data);
-}
-
 function cmdAttest(root, args) {
   const opts = parseAttestArgs(args);
   if (!opts.commit) fail(ATTEST_USAGE);
@@ -1444,49 +1547,82 @@ function cmdAttest(root, args) {
 
   git(["notes", `--ref=${OWN_NOTES}`, "add", "-f", "-m", JSON.stringify(note), sha], root);
   keepNotesThroughRewrites(root);
-  reingest(root, cfg, sha);
+  // The note changed, so update re-reads this commit (and anything new).
+  cmdUpdate(root, ["--quiet"]);
   console.log(`ai-codekeep: attested ${short}${existing ? ", replacing the previous note" : ""}.`);
 }
 
-// git doesn't push or fetch notes unless asked, so attest notes stay on one
-// machine until they're shared with these.
-function cmdNotes(root, args) {
-  const [action, remote = "origin"] = args;
-  const ref = `refs/notes/${OWN_NOTES}`;
-  if (action === "push") {
-    try {
-      git(["push", remote, ref], root);
-    } catch {
-      fail(`couldn't push attest notes to "${remote}". Check that the remote exists, that you can push to it, and that you have attested something.`);
-    }
-    console.log(`ai-codekeep: pushed attest notes to ${remote}.`);
-    return;
+// git doesn't push or fetch notes unless asked. `hook install` makes it
+// automatic (a pre-push hook and a fetch refspec); these commands do the same
+// by hand, and the pre-push hook calls `notes push` itself.
+
+function namedRemotes(root) {
+  try {
+    return git(["remote"], root).split("\n").filter(Boolean);
+  } catch {
+    return [];
   }
-  if (action === "pull") {
-    const incoming = `refs/notes/${OWN_NOTES}-incoming`;
-    try {
-      git(["fetch", remote, `+${ref}:${incoming}`], root);
-    } catch {
-      fail(`nothing to pull: "${remote}" has no attest notes yet, or can't be reached.`);
+}
+
+function fetchNotes(root, remote) {
+  if (!namedRemotes(root).includes(remote)) return false;
+  try {
+    git(["fetch", "--quiet", remote, `+${OWN_NOTES_REF}:${remoteNotesRef(remote)}`], root);
+    return true;
+  } catch {
+    return false; // the remote has no attest notes yet
+  }
+}
+
+function cmdNotes(root, args) {
+  const quiet = args.includes("--quiet");
+  const [action, remote = "origin"] = args.filter((a) => !a.startsWith("--"));
+  const say = (message) => {
+    if (!quiet) console.log(message);
+  };
+
+  if (action === "push") {
+    if (!notesIndex(OWN_NOTES, root).size) {
+      say("ai-codekeep: no attest notes to push.");
+      return;
     }
-    try {
-      // Notes added on either side are all kept. If both sides changed the
-      // note on the same commit, the local one wins.
-      git(["notes", `--ref=${OWN_NOTES}`, "merge", "-s", "ours", incoming], root);
-    } finally {
+    // Stops our own pre-push hook from running again for the notes push.
+    process.env.AI_CODEKEEP_PUSHING = "1";
+    // Merge in whatever the remote has first, so a teammate's notes don't
+    // make the push fail. Notes from both sides are kept; if both changed the
+    // note on the same commit, the local one wins.
+    if (fetchNotes(root, remote)) {
       try {
-        git(["update-ref", "-d", incoming], root);
+        git(["notes", `--ref=${OWN_NOTES}`, "merge", "--quiet", "-s", "ours", remoteNotesRef(remote)], root);
       } catch {
-        // already gone
+        // nothing to merge
       }
     }
-    keepNotesThroughRewrites(root);
-    console.log(`ai-codekeep: pulled attest notes from ${remote}.`);
-    // New notes can change attribution of commits already in the ledger.
-    const cfg = loadJSON(paths(root).config, null);
-    if (cfg && cfg.mode !== "off" && existsSync(paths(root).ledger)) cmdUpdate(root, ["--rebuild"]);
+    try {
+      git(["push", "--quiet", remote, OWN_NOTES_REF], root);
+    } catch {
+      const message = `couldn't push attest notes to "${remote}". Check that the remote exists and that you can push to it.`;
+      if (quiet) {
+        console.error(`ai-codekeep: ${message} Your commits are pushed as usual.`);
+        return;
+      }
+      fail(message);
+    }
+    say(`ai-codekeep: pushed attest notes to ${remote}.`);
     return;
   }
+
+  if (action === "pull") {
+    if (!fetchNotes(root, remote)) {
+      fail(`nothing to pull: "${remote}" has no attest notes yet, or can't be reached.`);
+    }
+    keepNotesThroughRewrites(root);
+    say(`ai-codekeep: pulled attest notes from ${remote}.`);
+    const cfg = loadJSON(paths(root).config, null);
+    if (cfg && cfg.mode !== "off" && existsSync(paths(root).ledger)) cmdUpdate(root, quiet ? ["--quiet"] : []);
+    return;
+  }
+
   fail("usage: notes <push|pull> [remote]");
 }
 

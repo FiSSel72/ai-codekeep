@@ -508,6 +508,65 @@ test("notes push and pull share attestations between clones", (t) => {
   assert.deepEqual(ledger(b), ledger(a), "both clones now agree");
 });
 
+test("with hooks installed, notes travel with plain git push and git pull", (t) => {
+  const base = mkdtempSync(path.join(tmpdir(), "ai-codekeep-test-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  run(base, "git", ["init", "-q", "--bare", "-b", "main", "origin.git"]);
+  const clone = (name) => {
+    run(base, "git", ["clone", "-q", "origin.git", name]);
+    const dir = path.join(base, name);
+    for (const [k, v] of [
+      ["user.email", `${name}@example.com`],
+      ["user.name", name],
+      ["core.autocrlf", "false"],
+      ["commit.gpgsign", "false"],
+      ["pull.rebase", "false"],
+    ]) {
+      git(dir, "config", k, v);
+    }
+    return dir;
+  };
+  const remoteHasNotes = (dir) => git(dir, "ls-remote", "origin", "refs/notes/ai-codekeep") !== "";
+
+  // Alice enables tracking, attests, and pushes the normal way.
+  const alice = clone("alice");
+  cli(alice, "mode", "standard");
+  git(alice, "add", ".ai-codekeep");
+  git(alice, "commit", "-q", "-m", "chore: enable ai-codekeep");
+  cli(alice, "hook", "install");
+  commit(alice, "app.js", "x\n", "feat: app");
+  cli(alice, "attest", "HEAD", "--ai", "100");
+  git(alice, "push", "-q", "origin", "main");
+  assert.ok(remoteHasNotes(alice), "git push sent the notes without a separate command");
+
+  // Bob clones, installs the hooks once, and pulls the normal way.
+  const bob = clone("bob");
+  cli(bob, "hook", "install");
+  git(bob, "pull", "-q");
+  cli(bob, "update");
+  assert.equal(ledger(bob)["app.js"].ai_share, 1, "git pull brought Alice's attestation");
+
+  // Both attest different commits. Neither push is rejected, and no note is lost.
+  commit(bob, "lib.js", "y\n", "feat: lib");
+  cli(bob, "attest", "HEAD", "--ai", "50");
+  git(bob, "push", "-q", "origin", "main");
+  commit(alice, "other.js", "z\n", "feat: other");
+  cli(alice, "attest", "HEAD", "--ai", "100");
+  git(alice, "pull", "-q");
+  git(alice, "push", "-q", "origin", "main");
+  git(bob, "pull", "-q");
+  for (const dir of [alice, bob]) cli(dir, "update");
+  for (const [dir, who] of [[alice, "alice"], [bob, "bob"]]) {
+    const L = ledger(dir);
+    assert.deepEqual([L["app.js"].ai_share, L["lib.js"].ai_share, L["other.js"].ai_share], [1, 0.5, 1], `${who} sees every attestation`);
+  }
+  assert.deepEqual(ledger(alice), ledger(bob), "both clones agree");
+
+  cli(alice, "hook", "uninstall");
+  assert.ok(!existsSync(path.join(alice, ".git", "hooks", "pre-push")), "pre-push hook removed");
+  assert.ok(!git(alice, "config", "--get-all", "remote.origin.fetch").includes("notes"), "fetch setting removed");
+});
+
 // --- Agent Trace export ---------------------------------------------------------
 
 test("Agent Trace export follows the v0.1 schema rules", (t) => {

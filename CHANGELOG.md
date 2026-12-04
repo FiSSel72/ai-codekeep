@@ -7,6 +7,19 @@ include breaking changes.
 
 ## [Unreleased] - 0.5.0
 
+### Added
+- Attest notes now travel with your normal `git push` and `git pull`.
+  `hook install` adds a pre-push hook that sends them (after merging in any
+  notes the remote already has, so a teammate's notes never make your push
+  fail), and a fetch setting that brings the remote's notes in on every fetch.
+  No more separate `notes push` and `notes pull` steps.
+- `update` notices changed notes and re-reads only the commits they belong to.
+
+### Changed
+- Notes fetched from a remote are kept in a separate tracking ref,
+  `refs/notes/remotes/<remote>/ai-codekeep`, so they never overwrite local
+  notes that haven't been pushed yet.
+
 ### Fixed
 - Merge commits counted everything the merged branch brought in a second
   time, as unattributed human changes. That lowered AI shares and inflated
